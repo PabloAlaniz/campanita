@@ -153,6 +153,27 @@ describe('D1Store', () => {
     await made.createSchema();
     expect(await made.countUnread('ana')).toBe(1);
   });
+
+  it('a una tabla de una versión anterior le agrega el vencimiento', async () => {
+    const name = table();
+    // La tabla como la creaba la versión anterior, con un aviso guardado.
+    await db
+      .prepare(
+        `CREATE TABLE ${name} (id TEXT PRIMARY KEY, recipient_id TEXT NOT NULL, type TEXT NOT NULL,
+category TEXT NOT NULL, title TEXT NOT NULL, body TEXT, action_url TEXT, payload TEXT NOT NULL,
+scope TEXT, dedupe_key TEXT, created_at_ms INTEGER NOT NULL, read_at_ms INTEGER)`,
+      )
+      .run();
+    await db
+      .prepare(`INSERT INTO ${name} VALUES ('viejo', 'ana', 'nota', 'activity', 'Aviso', NULL, NULL, '{}', NULL, NULL, 1000, NULL)`)
+      .run();
+    const made = new D1Store(db, { table: name });
+    await made.createSchema();
+    await made.createSchema();
+    await made.add(draft(), { id: 'nuevo', createdAt: T0, expiresAt: new Date(T0.getTime() + 10_000) });
+    const page = await made.listFeed({ recipientId: 'ana', limit: 10, now: new Date(T0.getTime() + 10_000) });
+    expect(page.items.map((item) => [item.id, item.expiresAt])).toEqual([['viejo', null]]);
+  });
 });
 
 describe('D1PreferenceStore', () => {

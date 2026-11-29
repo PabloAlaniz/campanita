@@ -397,6 +397,7 @@
      "scope": null,
      "dedupe_key": null,
      "created_at_ms": 99000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],

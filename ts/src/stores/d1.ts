@@ -40,7 +40,7 @@ const NOTIFICATIONS = 'campanita_notifications';
 const PREFERENCES = 'campanita_preferences';
 const QUIET_HOURS = 'campanita_quiet_hours';
 const COLUMNS =
-  'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms';
+  'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms, expires_at_ms';
 
 function checkTable(table: string): string {
   if (!TABLE.test(table)) throw new TypeError('el nombre de la tabla tiene que ser un identificador');
@@ -75,10 +75,12 @@ export function d1Schema(
   scope         TEXT,
   dedupe_key    TEXT,
   created_at_ms INTEGER NOT NULL,
-  read_at_ms    INTEGER
+  read_at_ms    INTEGER,
+  expires_at_ms INTEGER
 )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS ${n}_dedupe ON ${n} (recipient_id, dedupe_key) WHERE dedupe_key IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS ${n}_feed ON ${n} (recipient_id, created_at_ms DESC, id DESC)`,
+    `CREATE INDEX IF NOT EXISTS ${n}_exp ON ${n} (expires_at_ms, id) WHERE expires_at_ms IS NOT NULL`,
     // "Sin ámbito" y "ámbito de texto vacío" son cosas distintas, y un NULL no
     // entra en una clave primaria: `has_scope` los separa.
     `CREATE TABLE IF NOT EXISTS ${p} (
@@ -113,6 +115,7 @@ interface Row {
   dedupe_key: string | null;
   created_at_ms: number;
   read_at_ms: number | null;
+  expires_at_ms: number | null;
 }
 
 function fromRow(row: Row): Notification {
@@ -129,14 +132,30 @@ function fromRow(row: Row): Notification {
     dedupeKey: row.dedupe_key,
     createdAt: new Date(row.created_at_ms),
     readAt: row.read_at_ms === null ? null : new Date(row.read_at_ms),
+    expiresAt: row.expires_at_ms == null ? null : new Date(row.expires_at_ms),
   };
 }
 
-/** `recipient_id = ?` y, con ámbito, también el filtro de ámbito del spec. */
-function visible(recipientId: string, scope: string | null): { where: string; params: unknown[] } {
-  return scope === null
-    ? { where: 'recipient_id = ?', params: [recipientId] }
-    : { where: 'recipient_id = ? AND (scope IS NULL OR scope = ?)', params: [recipientId, scope] };
+/**
+ * `recipient_id = ?` y, con ámbito, también el filtro de ámbito del spec. Con
+ * un instante, deja afuera lo vencido en ese instante.
+ */
+function visible(
+  recipientId: string,
+  scope: string | null,
+  now?: Date | null,
+): { where: string; params: unknown[] } {
+  let where = 'recipient_id = ?';
+  const params: unknown[] = [recipientId];
+  if (scope !== null) {
+    where += ' AND (scope IS NULL OR scope = ?)';
+    params.push(scope);
+  }
+  if (now != null) {
+    where += ' AND (expires_at_ms IS NULL OR expires_at_ms > ?)';
+    params.push(toMs(now));
+  }
+  return { where, params };
 }
 
 /** Los avisos, sobre D1. */
@@ -149,18 +168,29 @@ export class D1Store implements NotificationStore {
     this.#table = checkTable(options.table ?? NOTIFICATIONS);
   }
 
-  /** Crea la tabla y los índices si no existen. */
+  /**
+   * Crea la tabla y los índices si no existen. A una tabla de una versión
+   * anterior le agrega la columna `expires_at_ms`.
+   */
   async createSchema(): Promise<void> {
-    const statements = d1Schema({ notifications: this.#table }).slice(0, 3);
-    await this.#db.batch(statements.map((sql) => this.#db.prepare(sql)));
+    const [table, ...indexes] = d1Schema({ notifications: this.#table }).slice(0, 4);
+    await this.#db.prepare(table!).run();
+    const columns = await this.#db.prepare(`SELECT name FROM pragma_table_info('${this.#table}')`).all<{
+      name: string;
+    }>();
+    if (!columns.results.some((column) => column.name === 'expires_at_ms')) {
+      await this.#db.prepare(`ALTER TABLE ${this.#table} ADD COLUMN expires_at_ms INTEGER`).run();
+    }
+    await this.#db.batch(indexes.map((sql) => this.#db.prepare(sql)));
   }
 
-  async add(draft: Draft, options: { id: string; createdAt: Date }): Promise<AddResult> {
+  async add(draft: Draft, options: { id: string; createdAt: Date; expiresAt?: Date | null }): Promise<AddResult> {
     const createdAtMs = toMs(options.createdAt);
+    const expiresAtMs = options.expiresAt == null ? null : toMs(options.expiresAt);
     // Una sola sentencia: si el identificador o la clave ya existen, no
     // inserta. Así dos pedidos a la vez con la misma clave dejan un solo aviso.
     const inserted = await this.#db
-      .prepare(`INSERT INTO ${this.#table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT DO NOTHING`)
+      .prepare(`INSERT INTO ${this.#table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) ON CONFLICT DO NOTHING`)
       .bind(
         options.id,
         draft.recipientId,
@@ -173,6 +203,7 @@ export class D1Store implements NotificationStore {
         draft.scope,
         draft.dedupeKey,
         createdAtMs,
+        expiresAtMs,
       )
       .run();
     if ((inserted.meta.changes ?? 0) > 0) {
@@ -183,6 +214,7 @@ export class D1Store implements NotificationStore {
         id: options.id,
         createdAt: new Date(createdAtMs),
         readAt: null,
+        expiresAt: expiresAtMs === null ? null : new Date(expiresAtMs),
       };
       return { notification, created: true };
     }
@@ -200,7 +232,7 @@ export class D1Store implements NotificationStore {
 
   async listFeed(query: FeedQuery): Promise<FeedPage> {
     const limit = checkLimit(query.limit);
-    const { where, params } = visible(query.recipientId, query.scope ?? null);
+    const { where, params } = visible(query.recipientId, query.scope ?? null, query.now);
     let filter = where;
     if (query.unreadOnly) filter += ' AND read_at_ms IS NULL';
     if ((query.category ?? null) !== null) {
@@ -230,10 +262,10 @@ export class D1Store implements NotificationStore {
 
   async countUnread(
     recipientId: string,
-    options: { scope?: string | null; cap?: number | null } = {},
+    options: { scope?: string | null; cap?: number | null; now?: Date | null } = {},
   ): Promise<number> {
     const cap = checkCap(options.cap);
-    const { where, params } = visible(recipientId, options.scope ?? null);
+    const { where, params } = visible(recipientId, options.scope ?? null, options.now);
     let inner = `SELECT 1 FROM ${this.#table} WHERE ${where} AND read_at_ms IS NULL`;
     if (cap !== null) {
       inner += ' LIMIT ?';
@@ -248,8 +280,11 @@ export class D1Store implements NotificationStore {
 
   async markRead(id: string, recipientId: string, readAt: Date): Promise<boolean> {
     const updated = await this.#db
-      .prepare(`UPDATE ${this.#table} SET read_at_ms = ? WHERE id = ? AND recipient_id = ? AND read_at_ms IS NULL`)
-      .bind(toMs(readAt), id, recipientId)
+      .prepare(
+        `UPDATE ${this.#table} SET read_at_ms = ? WHERE id = ? AND recipient_id = ? AND read_at_ms IS NULL
+AND (expires_at_ms IS NULL OR expires_at_ms > ?)`,
+      )
+      .bind(toMs(readAt), id, recipientId, toMs(readAt))
       .run();
     return (updated.meta.changes ?? 0) > 0;
   }
@@ -258,7 +293,7 @@ export class D1Store implements NotificationStore {
     recipientId: string,
     options: { before: Date; readAt: Date; scope?: string | null; category?: string | null },
   ): Promise<number> {
-    const { where, params } = visible(recipientId, options.scope ?? null);
+    const { where, params } = visible(recipientId, options.scope ?? null, options.readAt);
     let filter = `${where} AND read_at_ms IS NULL AND created_at_ms < ?`;
     params.push(toMs(options.before));
     if ((options.category ?? null) !== null) {
@@ -270,6 +305,26 @@ export class D1Store implements NotificationStore {
       .bind(toMs(options.readAt), ...params)
       .run();
     return updated.meta.changes ?? 0;
+  }
+
+  async delete(id: string, recipientId: string): Promise<boolean> {
+    const deleted = await this.#db
+      .prepare(`DELETE FROM ${this.#table} WHERE id = ? AND recipient_id = ?`)
+      .bind(id, recipientId)
+      .run();
+    return (deleted.meta.changes ?? 0) > 0;
+  }
+
+  async purge(options: { now: Date; limit: number }): Promise<number> {
+    const limit = checkLimit(options.limit);
+    const deleted = await this.#db
+      .prepare(
+        `DELETE FROM ${this.#table} WHERE id IN (
+SELECT id FROM ${this.#table} WHERE expires_at_ms <= ? ORDER BY expires_at_ms, id LIMIT ?)`,
+      )
+      .bind(toMs(options.now), limit)
+      .run();
+    return deleted.meta.changes ?? 0;
   }
 }
 
@@ -285,7 +340,7 @@ export class D1PreferenceStore implements PreferenceStore {
 
   /** Crea la tabla si no existe. */
   async createSchema(): Promise<void> {
-    const sql = d1Schema({ preferences: this.#table })[3]!;
+    const sql = d1Schema({ preferences: this.#table })[4]!;
     await this.#db.batch([this.#db.prepare(sql)]);
   }
 
@@ -345,7 +400,7 @@ export class D1QuietHoursStore implements QuietHoursStore {
 
   /** Crea la tabla si no existe. */
   async createSchema(): Promise<void> {
-    const sql = d1Schema({ quietHours: this.#table })[4]!;
+    const sql = d1Schema({ quietHours: this.#table })[5]!;
     await this.#db.batch([this.#db.prepare(sql)]);
   }
 

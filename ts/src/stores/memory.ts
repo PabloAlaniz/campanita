@@ -3,6 +3,7 @@ import {
   byCodePoint,
   checkCap,
   checkLimit,
+  isExpired,
   StoreError,
   toMs,
   type AddResult,
@@ -20,7 +21,7 @@ export class MemoryStore implements NotificationStore {
   /** Persona → clave → identificador. Dos niveles: ningún separador puede chocar. */
   readonly #byKey = new Map<string, Map<string, string>>();
 
-  async add(draft: Draft, options: { id: string; createdAt: Date }): Promise<AddResult> {
+  async add(draft: Draft, options: { id: string; createdAt: Date; expiresAt?: Date | null }): Promise<AddResult> {
     const keys = this.#byKey.get(draft.recipientId);
     if (draft.dedupeKey !== null) {
       const existing = keys?.get(draft.dedupeKey);
@@ -37,6 +38,7 @@ export class MemoryStore implements NotificationStore {
       id: options.id,
       createdAt: new Date(toMs(options.createdAt)),
       readAt: null,
+      expiresAt: options.expiresAt == null ? null : new Date(toMs(options.expiresAt)),
     };
     this.#byId.set(stored.id, stored);
     if (draft.dedupeKey !== null) {
@@ -49,7 +51,7 @@ export class MemoryStore implements NotificationStore {
   async listFeed(query: FeedQuery): Promise<FeedPage> {
     const limit = checkLimit(query.limit);
     const category = query.category ?? null;
-    let rows = this.#visible(query.recipientId, query.scope ?? null).filter(
+    let rows = this.#visible(query.recipientId, query.scope ?? null, query.now).filter(
       (item) => (!query.unreadOnly || item.readAt === null) && (category === null || item.category === category),
     );
     rows.sort((a, b) => -compare(a, b));
@@ -69,16 +71,19 @@ export class MemoryStore implements NotificationStore {
 
   async countUnread(
     recipientId: string,
-    options: { scope?: string | null; cap?: number | null } = {},
+    options: { scope?: string | null; cap?: number | null; now?: Date | null } = {},
   ): Promise<number> {
     const cap = checkCap(options.cap);
-    const total = this.#visible(recipientId, options.scope ?? null).filter((item) => item.readAt === null).length;
+    const total = this.#visible(recipientId, options.scope ?? null, options.now).filter(
+      (item) => item.readAt === null,
+    ).length;
     return cap === null ? total : Math.min(total, cap);
   }
 
   async markRead(id: string, recipientId: string, readAt: Date): Promise<boolean> {
     const item = this.#byId.get(id);
     if (item === undefined || item.recipientId !== recipientId || item.readAt !== null) return false;
+    if (isExpired(item, readAt)) return false;
     this.#byId.set(id, { ...item, readAt: new Date(toMs(readAt)) });
     return true;
   }
@@ -91,7 +96,7 @@ export class MemoryStore implements NotificationStore {
     const at = toMs(options.readAt);
     const category = options.category ?? null;
     let changed = 0;
-    for (const item of this.#visible(recipientId, options.scope ?? null)) {
+    for (const item of this.#visible(recipientId, options.scope ?? null, options.readAt)) {
       if (item.readAt !== null || item.createdAt.getTime() >= cut) continue;
       if (category !== null && item.category !== category) continue;
       this.#byId.set(item.id, { ...item, readAt: new Date(at) });
@@ -100,9 +105,34 @@ export class MemoryStore implements NotificationStore {
     return changed;
   }
 
-  #visible(recipientId: string, scope: string | null): Notification[] {
+  async delete(id: string, recipientId: string): Promise<boolean> {
+    const item = this.#byId.get(id);
+    if (item === undefined || item.recipientId !== recipientId) return false;
+    this.#forget(item);
+    return true;
+  }
+
+  async purge(options: { now: Date; limit: number }): Promise<number> {
+    const limit = checkLimit(options.limit);
+    const due = [...this.#byId.values()]
+      .filter((item) => isExpired(item, options.now))
+      .sort((a, b) => a.expiresAt!.getTime() - b.expiresAt!.getTime() || byCodePoint(a.id, b.id))
+      .slice(0, limit);
+    for (const item of due) this.#forget(item);
+    return due.length;
+  }
+
+  #forget(item: Notification): void {
+    this.#byId.delete(item.id);
+    if (item.dedupeKey !== null) this.#byKey.get(item.recipientId)?.delete(item.dedupeKey);
+  }
+
+  #visible(recipientId: string, scope: string | null, now?: Date | null): Notification[] {
     return [...this.#byId.values()].filter(
-      (item) => item.recipientId === recipientId && (scope === null || item.scope === null || item.scope === scope),
+      (item) =>
+        item.recipientId === recipientId &&
+        (scope === null || item.scope === null || item.scope === scope) &&
+        !isExpired(item, now),
     );
   }
 }
@@ -118,6 +148,7 @@ function copy(item: Notification): Notification {
     payload: structuredClone(item.payload),
     createdAt: new Date(item.createdAt),
     readAt: item.readAt === null ? null : new Date(item.readAt),
+    expiresAt: item.expiresAt == null ? null : new Date(item.expiresAt),
   };
 }
 

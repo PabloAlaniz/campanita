@@ -103,7 +103,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 type Route =
   | { name: 'feed' | 'count' | 'readAll' | 'preferences' | 'quietHours'; methods: readonly string[] }
-  | { name: 'read'; methods: readonly string[]; id: string };
+  | { name: 'read' | 'delete'; methods: readonly string[]; id: string };
 
 export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
   const base = (options.basePath ?? '').replace(/\/+$/, '');
@@ -121,6 +121,15 @@ export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
     if (read) {
       try {
         return { name: 'read', methods: ['POST'], id: decodeURIComponent(read[1]!) };
+      } catch {
+        return null;
+      }
+    }
+    // `/feed/read-all` ya se resolvió arriba: no es un aviso con ese id.
+    const one = /^\/feed\/([^/]+)$/.exec(path);
+    if (one) {
+      try {
+        return { name: 'delete', methods: ['DELETE'], id: decodeURIComponent(one[1]!) };
       } catch {
         return null;
       }
@@ -153,6 +162,7 @@ export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
       unreadOnly: unreadOnly === 'true',
       category: params.get('category') ?? null,
       scope: params.get('scope') ?? null,
+      now: now(),
     });
     return json(200, {
       items: page.items.map(itemToWire),
@@ -163,7 +173,11 @@ export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
   async function count(who: string, params: Map<string, string>): Promise<Response> {
     const cap = boundedInt(params.get('cap'), 99, 1000);
     if (cap === null) return fail(400, 'invalid_cap');
-    const n = await store.countUnread(who, { scope: params.get('scope') ?? null, cap: checkCap(cap + 1) });
+    const n = await store.countUnread(who, {
+      scope: params.get('scope') ?? null,
+      cap: checkCap(cap + 1),
+      now: now(),
+    });
     return json(200, { count: Math.min(n, cap), capped: n > cap });
   }
 
@@ -242,6 +256,8 @@ export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
         return count(who, params);
       case 'read':
         return json(200, { changed: await store.markRead(target.id, who, now()) });
+      case 'delete':
+        return json(200, { deleted: await store.delete(target.id, who) });
       case 'readAll':
         return readAll(who, request);
       case 'preferences':

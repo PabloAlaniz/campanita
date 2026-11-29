@@ -109,6 +109,39 @@ await store.mark_all_read("user-7", before=page.items[0].created_at, read_at=dat
 `SqliteStore` usa `sqlite3` de la biblioteca estándar y bloquea mientras corre cada consulta:
 alcanza para aplicaciones chicas, herramientas y tests.
 
+### Vencimiento y borrado
+
+Un tipo del catálogo puede decir cuánto vive un aviso en la bandeja, en segundos. Sin
+`ttl_seconds`, el aviso no vence: campanita no elige una duración.
+
+```python
+catalog = parse_catalog(
+    {
+        "codes.sent": {"category": "security", "title": "Tu código es {code}", "ttl_seconds": 600},
+    },
+    policy,
+)
+```
+
+`Notifier` guarda cuándo vence cada aviso (y sus copias, si es de grupo). Lo vencido no se lista
+ni se cuenta cuando la consulta lleva el instante (`FeedQuery(..., now=...)`,
+`count_unread(..., now=...)`; la bandeja por HTTP lo pasa siempre), y no se marca como leído.
+Borrarlo es otra cosa, y lo decide quien integra:
+
+```python
+await store.delete("n1", "user-7")  # uno, de esa persona
+await store.purge(now=datetime.now(UTC), limit=500)  # lo vencido, por tandas
+```
+
+`purge` borra primero lo que venció antes y devuelve cuántos borró: se llama desde el proceso
+periódico que ya tengas, hasta que devuelve menos que `limit`. Mientras un aviso vencido no se
+borra, su `dedupe_key` sigue contando como repetida.
+
+Una tabla creada con una versión anterior no tiene la columna del vencimiento:
+`create_schema()` se la agrega. Si las tablas las crea tu migración, sumá
+`ALTER TABLE campanita_notifications ADD COLUMN expires_at_ms INTEGER` (en Postgres, `BIGINT`) y el
+índice `_exp` de `postgres_schema()`.
+
 ### Postgres
 
 `PostgresStore`, `PostgresPreferenceStore` y `PostgresQuietHoursStore` guardan en Postgres con
@@ -359,6 +392,7 @@ app.mount(
 | `GET /unread-count?scope&cap` | el contador, con `capped` para mostrar `99+` |
 | `POST /feed/{id}/read` | marca uno |
 | `POST /feed/read-all` | marca hasta lo que la persona vio (`before`) |
+| `DELETE /feed/{id}` | borra uno |
 | `GET` / `PATCH /preferences?scope` | la matriz de preferencias y su cambio |
 | `GET` / `PUT /quiet-hours` | el horario de no molestar |
 

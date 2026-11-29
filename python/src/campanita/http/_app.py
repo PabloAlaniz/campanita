@@ -47,6 +47,7 @@ _HEADERS: Final = [
 
 _DECIMAL = re.compile(r"[1-9][0-9]*", re.ASCII)
 _READ = re.compile(r"/feed/([^/]+)/read")
+_ONE = re.compile(r"/feed/([^/]+)")
 _PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _READ_ALL_KEYS = frozenset({"before", "scope", "category"})
 _NO_BODY: Final = object()
@@ -207,12 +208,20 @@ class InboxApp:
 
         # 1. La ruta. 2. El método.
         read_id: str | None = None
+        delete_id: str | None = None
         match = _READ.fullmatch(path)
+        # `/feed/read-all` es la ruta de marcar todo, no un aviso con ese id.
+        one = None if path == "/feed/read-all" else _ONE.fullmatch(path)
         if match is not None:
             read_id = _decode_segment(match.group(1))
             if read_id is None:
                 return _fail(404, "not_found")
             allowed: tuple[str, ...] = ("POST",)
+        elif one is not None:
+            delete_id = _decode_segment(one.group(1))
+            if delete_id is None:
+                return _fail(404, "not_found")
+            allowed = ("DELETE",)
         elif path in ("/feed", "/unread-count"):
             allowed = ("GET",)
         elif path == "/feed/read-all":
@@ -241,6 +250,8 @@ class InboxApp:
 
         if read_id is not None:
             return _ok({"changed": await self._store.mark_read(read_id, who, self._now())})
+        if delete_id is not None:
+            return _ok({"deleted": await self._store.delete(delete_id, who)})
         if path == "/feed":
             return await self._feed(who, params)
         if path == "/unread-count":
@@ -277,6 +288,7 @@ class InboxApp:
                 unread_only=unread_only == "true",
                 category=params.get("category"),
                 scope=params.get("scope"),
+                now=self._now(),
             )
         )
         return _ok(
@@ -290,7 +302,7 @@ class InboxApp:
         cap = _bounded_int(params.get("cap"), 99, 1000)
         if cap is None:
             return _fail(400, "invalid_cap")
-        n = await self._store.count_unread(who, scope=params.get("scope"), cap=cap + 1)
+        n = await self._store.count_unread(who, scope=params.get("scope"), cap=cap + 1, now=self._now())
         return _ok({"count": min(n, cap), "capped": n > cap})
 
     async def _read_all(self, who: str, body: Any) -> _Response:

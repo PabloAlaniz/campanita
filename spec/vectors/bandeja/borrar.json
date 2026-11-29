@@ -1,0 +1,508 @@
+{
+ "spec": "0",
+ "id": "bandeja/borrar",
+ "kind": "bandeja",
+ "steps": [
+  {
+   "note": "uno",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "expires_at_ms": 5000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 1000,
+     "expires_at_ms": 5000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "dos",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n2",
+   "at_ms": 2000,
+   "expires_at_ms": 5000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n2",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 2000,
+     "expires_at_ms": 5000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "tres",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n3",
+   "at_ms": 3000,
+   "expires_at_ms": 4000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n3",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 3000,
+     "expires_at_ms": 4000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "cuatro, no vence",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": "k"
+   },
+   "id": "n4",
+   "at_ms": 4000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n4",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": "k",
+     "created_at_ms": 4000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "de beto",
+   "op": "add",
+   "draft": {
+    "recipient_id": "beto",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "b1",
+   "at_ms": 1000,
+   "expires_at_ms": 3000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "b1",
+     "recipient_id": "beto",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 1000,
+     "expires_at_ms": 3000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "beto no borra lo de ana",
+   "op": "delete",
+   "id": "n4",
+   "recipient_id": "beto",
+   "expect": false
+  },
+  {
+   "note": "uno que no existe",
+   "op": "delete",
+   "id": "zz",
+   "recipient_id": "ana",
+   "expect": false
+  },
+  {
+   "note": "borrar uno",
+   "op": "delete",
+   "id": "n4",
+   "recipient_id": "ana",
+   "expect": true
+  },
+  {
+   "note": "borrarlo de nuevo",
+   "op": "delete",
+   "id": "n4",
+   "recipient_id": "ana",
+   "expect": false
+  },
+  {
+   "note": "ya no está",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n3",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 3000,
+      "expires_at_ms": 4000,
+      "read_at_ms": null
+     },
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": 5000,
+      "read_at_ms": null
+     },
+     {
+      "id": "n1",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 1000,
+      "expires_at_ms": 5000,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "borrar libera la clave",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": "k"
+   },
+   "id": "n5",
+   "at_ms": 6000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n5",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": "k",
+     "created_at_ms": 6000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "y libera el id",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n4",
+   "at_ms": 7000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n4",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 7000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "el límite tiene que ser mayor que cero",
+   "op": "purge",
+   "now_ms": 10000,
+   "limit": 0,
+   "expect": {
+    "error": "invalid_limit"
+   }
+  },
+  {
+   "note": "el límite no puede ser nulo",
+   "op": "purge",
+   "now_ms": 10000,
+   "limit": null,
+   "expect": {
+    "error": "invalid_limit"
+   }
+  },
+  {
+   "note": "nada vencido todavía",
+   "op": "purge",
+   "now_ms": 2999,
+   "limit": 10,
+   "expect": 0
+  },
+  {
+   "note": "purgar es de todas las personas",
+   "op": "purge",
+   "now_ms": 3000,
+   "limit": 10,
+   "expect": 1
+  },
+  {
+   "note": "beto ya no tiene nada",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "recipient_id": "beto"
+   },
+   "expect": {
+    "items": [],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "por tandas: primero lo que venció antes",
+   "op": "purge",
+   "now_ms": 5000,
+   "limit": 2,
+   "expect": 2
+  },
+  {
+   "note": "queda el que venció después con id mayor",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n4",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 7000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     },
+     {
+      "id": "n5",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": "k",
+      "created_at_ms": 6000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     },
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": 5000,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "la tanda siguiente",
+   "op": "purge",
+   "now_ms": 5000,
+   "limit": 2,
+   "expect": 1
+  },
+  {
+   "note": "lo que no vence no se purga",
+   "op": "purge",
+   "now_ms": 99999999,
+   "limit": 10,
+   "expect": 0
+  },
+  {
+   "note": "queda lo que no vence",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n4",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 7000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     },
+     {
+      "id": "n5",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": "k",
+      "created_at_ms": 6000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  }
+ ]
+}

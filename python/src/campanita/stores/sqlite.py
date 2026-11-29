@@ -43,8 +43,15 @@ CREATE TABLE IF NOT EXISTS {table} (
     scope         TEXT,
     dedupe_key    TEXT,
     created_at_ms INTEGER NOT NULL,
-    read_at_ms    INTEGER
+    read_at_ms    INTEGER,
+    expires_at_ms INTEGER
 );
+"""
+# Los índices van aparte: una tabla de una versión anterior recibe antes la
+# columna `expires_at_ms` (ver `create_schema`).
+_INDEXES = """
+CREATE INDEX IF NOT EXISTS {table}_exp
+    ON {table} (expires_at_ms, id) WHERE expires_at_ms IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS {table}_dedupe
     ON {table} (recipient_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS {table}_feed
@@ -52,7 +59,7 @@ CREATE INDEX IF NOT EXISTS {table}_feed
 """
 _COLUMNS = (
     "id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key,"
-    " created_at_ms, read_at_ms"
+    " created_at_ms, read_at_ms, expires_at_ms"
 )
 
 
@@ -66,10 +73,20 @@ class SqliteStore:
         self._table = table
 
     def create_schema(self) -> None:
-        """Crea la tabla y los índices si no existen."""
-        self._db.executescript(_SCHEMA.format(table=self._table))
+        """Crea la tabla y los índices si no existen.
 
-    async def add(self, draft: Draft, *, id: str, created_at: datetime) -> AddResult:
+        A una tabla de una versión anterior le agrega la columna `expires_at_ms`.
+        """
+        self._db.executescript(_SCHEMA.format(table=self._table))
+        columns = {row[1] for row in self._db.execute(f"PRAGMA table_info({self._table})")}
+        if "expires_at_ms" not in columns:
+            self._db.execute(f"ALTER TABLE {self._table} ADD COLUMN expires_at_ms INTEGER")
+            self._db.commit()
+        self._db.executescript(_INDEXES.format(table=self._table))
+
+    async def add(
+        self, draft: Draft, *, id: str, created_at: datetime, expires_at: datetime | None = None
+    ) -> AddResult:
         # BEGIN IMMEDIATE toma el bloqueo de escritura antes de mirar la clave:
         # revisar y guardar es una sola operación.
         self._db.execute("BEGIN IMMEDIATE")
@@ -82,10 +99,11 @@ class SqliteStore:
                 if existing is not None:
                     self._db.execute("ROLLBACK")
                     return AddResult(_row(existing), created=False)
-            item = Notification.from_draft(draft, id=id, created_at=created_at)
+            item = Notification.from_draft(draft, id=id, created_at=created_at, expires_at=expires_at)
             try:
                 self._db.execute(
-                    f"INSERT INTO {self._table} ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                    f"INSERT INTO {self._table} ({_COLUMNS})"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
                     (
                         item.id,
                         item.recipient_id,
@@ -98,6 +116,7 @@ class SqliteStore:
                         item.scope,
                         item.dedupe_key,
                         to_ms(item.created_at),
+                        None if item.expires_at is None else to_ms(item.expires_at),
                     ),
                 )
             except sqlite3.IntegrityError as error:
@@ -112,7 +131,7 @@ class SqliteStore:
 
     async def list_feed(self, query: FeedQuery) -> FeedPage:
         limit = check_limit(query.limit)
-        where, params = self._visible(query.recipient_id, query.scope)
+        where, params = self._visible(query.recipient_id, query.scope, query.now)
         if query.unread_only:
             where += " AND read_at_ms IS NULL"
         if query.category is not None:
@@ -132,10 +151,15 @@ class SqliteStore:
         return FeedPage(page, (page[-1].created_at, page[-1].id) if page and more else None)
 
     async def count_unread(
-        self, recipient_id: str, *, scope: str | None = None, cap: int | None = None
+        self,
+        recipient_id: str,
+        *,
+        scope: str | None = None,
+        cap: int | None = None,
+        now: datetime | None = None,
     ) -> int:
         cap = check_cap(cap)
-        where, params = self._visible(recipient_id, scope)
+        where, params = self._visible(recipient_id, scope, now)
         inner = f"SELECT 1 FROM {self._table} WHERE {where} AND read_at_ms IS NULL"
         if cap is not None:
             inner += " LIMIT ?"
@@ -147,8 +171,9 @@ class SqliteStore:
         with self._db:
             cursor = self._db.execute(
                 f"UPDATE {self._table} SET read_at_ms = ?"
-                " WHERE id = ? AND recipient_id = ? AND read_at_ms IS NULL",
-                (to_ms(read_at), id, recipient_id),
+                " WHERE id = ? AND recipient_id = ? AND read_at_ms IS NULL"
+                " AND (expires_at_ms IS NULL OR expires_at_ms > ?)",
+                (to_ms(read_at), id, recipient_id, to_ms(read_at)),
             )
         return cursor.rowcount == 1
 
@@ -161,7 +186,7 @@ class SqliteStore:
         scope: str | None = None,
         category: str | None = None,
     ) -> int:
-        where, params = self._visible(recipient_id, scope)
+        where, params = self._visible(recipient_id, scope, read_at)
         where += " AND read_at_ms IS NULL AND created_at_ms < ?"
         params.append(to_ms(before))
         if category is not None:
@@ -173,11 +198,37 @@ class SqliteStore:
             )
         return cursor.rowcount
 
+    async def delete(self, id: str, recipient_id: str) -> bool:
+        with self._db:
+            cursor = self._db.execute(
+                f"DELETE FROM {self._table} WHERE id = ? AND recipient_id = ?", (id, recipient_id)
+            )
+        return cursor.rowcount == 1
+
+    async def purge(self, *, now: datetime, limit: int) -> int:
+        limit = check_limit(limit)
+        with self._db:
+            cursor = self._db.execute(
+                f"DELETE FROM {self._table} WHERE id IN ("
+                f" SELECT id FROM {self._table} WHERE expires_at_ms <= ?"
+                " ORDER BY expires_at_ms, id LIMIT ?)",
+                (to_ms(now), limit),
+            )
+        return cursor.rowcount
+
     @staticmethod
-    def _visible(recipient_id: str, scope: str | None) -> tuple[str, list[object]]:
-        if scope is None:
-            return "recipient_id = ?", [recipient_id]
-        return "recipient_id = ? AND (scope IS NULL OR scope = ?)", [recipient_id, scope]
+    def _visible(
+        recipient_id: str, scope: str | None, now: datetime | None = None
+    ) -> tuple[str, list[object]]:
+        where = "recipient_id = ?"
+        params: list[object] = [recipient_id]
+        if scope is not None:
+            where += " AND (scope IS NULL OR scope = ?)"
+            params.append(scope)
+        if now is not None:
+            where += " AND (expires_at_ms IS NULL OR expires_at_ms > ?)"
+            params.append(to_ms(now))
+        return where, params
 
 
 def _row(row: tuple[object, ...]) -> Notification:
@@ -194,6 +245,7 @@ def _row(row: tuple[object, ...]) -> Notification:
         dedupe_key,
         created,
         read,
+        expires,
     ) = row
     return Notification(
         id=str(id),
@@ -208,6 +260,7 @@ def _row(row: tuple[object, ...]) -> Notification:
         dedupe_key=None if dedupe_key is None else str(dedupe_key),
         created_at=from_ms(int(str(created))),
         read_at=None if read is None else from_ms(int(str(read))),
+        expires_at=None if expires is None else from_ms(int(str(expires))),
     )
 
 

@@ -161,6 +161,8 @@ export interface TypeSpec {
   readonly title: string;
   readonly body: string | null;
   readonly audience: Audience;
+  /** Cuántos segundos vive un aviso de este tipo en la bandeja. `null`: no vence. */
+  readonly ttlSeconds: number | null;
 }
 
 /**

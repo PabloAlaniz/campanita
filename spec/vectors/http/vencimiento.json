@@ -1,0 +1,531 @@
+{
+ "spec": "0",
+ "id": "http/vencimiento",
+ "kind": "http",
+ "policy": {
+  "security": {
+   "email": {
+    "default": true,
+    "locked": true
+   },
+   "push": {
+    "default": true,
+    "locked": true
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "invitations": {
+   "email": {
+    "default": true
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "activity": {
+   "email": {
+    "default": false
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "digest": {
+   "email": {
+    "default": true
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  }
+ },
+ "available": [
+  "email"
+ ],
+ "steps": [
+  {
+   "note": "vence en el pedido 3",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "expires_at_ms": 103000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 1000,
+     "expires_at_ms": 103000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "no vence",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n2",
+   "at_ms": 2000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n2",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 2000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "un id que es el nombre de la ruta de marcar todo",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "read-all",
+   "at_ms": 3000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "read-all",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 3000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "uno de beto",
+   "op": "add",
+   "draft": {
+    "recipient_id": "beto",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "b1",
+   "at_ms": 4000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "b1",
+     "recipient_id": "beto",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 4000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "se ve con su vencimiento",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/feed",
+   "query": [],
+   "at_ms": 101000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "items": [
+      {
+       "id": "read-all",
+       "type": "nota",
+       "category": "activity",
+       "title": "Aviso",
+       "body": null,
+       "action_url": null,
+       "payload": {},
+       "scope": null,
+       "created_at": "1970-01-01T00:00:03.000Z",
+       "expires_at": null,
+       "read_at": null
+      },
+      {
+       "id": "n2",
+       "type": "nota",
+       "category": "activity",
+       "title": "Aviso",
+       "body": null,
+       "action_url": null,
+       "payload": {},
+       "scope": null,
+       "created_at": "1970-01-01T00:00:02.000Z",
+       "expires_at": null,
+       "read_at": null
+      },
+      {
+       "id": "n1",
+       "type": "nota",
+       "category": "activity",
+       "title": "Aviso",
+       "body": null,
+       "action_url": null,
+       "payload": {},
+       "scope": null,
+       "created_at": "1970-01-01T00:00:01.000Z",
+       "expires_at": "1970-01-01T00:01:43.000Z",
+       "read_at": null
+      }
+     ],
+     "next_cursor": null
+    }
+   }
+  },
+  {
+   "note": "cuenta lo que no venció",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/unread-count",
+   "query": [],
+   "at_ms": 102000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "count": 3,
+     "capped": false
+    }
+   }
+  },
+  {
+   "note": "vencido con la hora del servidor",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/feed",
+   "query": [],
+   "at_ms": 103000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "items": [
+      {
+       "id": "read-all",
+       "type": "nota",
+       "category": "activity",
+       "title": "Aviso",
+       "body": null,
+       "action_url": null,
+       "payload": {},
+       "scope": null,
+       "created_at": "1970-01-01T00:00:03.000Z",
+       "expires_at": null,
+       "read_at": null
+      },
+      {
+       "id": "n2",
+       "type": "nota",
+       "category": "activity",
+       "title": "Aviso",
+       "body": null,
+       "action_url": null,
+       "payload": {},
+       "scope": null,
+       "created_at": "1970-01-01T00:00:02.000Z",
+       "expires_at": null,
+       "read_at": null
+      }
+     ],
+     "next_cursor": null
+    }
+   }
+  },
+  {
+   "note": "y no cuenta",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/unread-count",
+   "query": [],
+   "at_ms": 104000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "count": 2,
+     "capped": false
+    }
+   }
+  },
+  {
+   "note": "ni se marca",
+   "op": "request",
+   "as": "ana",
+   "method": "POST",
+   "path": "/feed/n1/read",
+   "query": [],
+   "at_ms": 105000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "changed": false
+    }
+   }
+  },
+  {
+   "note": "borrar es DELETE",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/feed/n2",
+   "query": [],
+   "at_ms": 106000,
+   "expect": {
+    "status": 405,
+    "body": {
+     "error": {
+      "code": "method_not_allowed"
+     }
+    }
+   }
+  },
+  {
+   "note": "sin persona",
+   "op": "request",
+   "as": null,
+   "method": "DELETE",
+   "path": "/feed/n2",
+   "query": [],
+   "at_ms": 107000,
+   "expect": {
+    "status": 401,
+    "body": {
+     "error": {
+      "code": "unauthenticated"
+     }
+    }
+   }
+  },
+  {
+   "note": "borrar uno",
+   "op": "request",
+   "as": "ana",
+   "method": "DELETE",
+   "path": "/feed/n2",
+   "query": [],
+   "at_ms": 108000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "deleted": true
+    }
+   }
+  },
+  {
+   "note": "borrarlo de nuevo",
+   "op": "request",
+   "as": "ana",
+   "method": "DELETE",
+   "path": "/feed/n2",
+   "query": [],
+   "at_ms": 109000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "deleted": false
+    }
+   }
+  },
+  {
+   "note": "lo de otra persona no",
+   "op": "request",
+   "as": "ana",
+   "method": "DELETE",
+   "path": "/feed/b1",
+   "query": [],
+   "at_ms": 110000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "deleted": false
+    }
+   }
+  },
+  {
+   "note": "borrar lo vencido también",
+   "op": "request",
+   "as": "ana",
+   "method": "DELETE",
+   "path": "/feed/n1",
+   "query": [],
+   "at_ms": 111000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "deleted": true
+    }
+   }
+  },
+  {
+   "note": "`read-all` es la ruta de marcar todo",
+   "op": "request",
+   "as": "ana",
+   "method": "DELETE",
+   "path": "/feed/read-all",
+   "query": [],
+   "at_ms": 112000,
+   "expect": {
+    "status": 405,
+    "body": {
+     "error": {
+      "code": "method_not_allowed"
+     }
+    }
+   }
+  },
+  {
+   "note": "codificado, es un id",
+   "op": "request",
+   "as": "ana",
+   "method": "DELETE",
+   "path": "/feed/read%2Dall",
+   "query": [],
+   "at_ms": 113000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "deleted": true
+    }
+   }
+  },
+  {
+   "note": "sin id no es una ruta",
+   "op": "request",
+   "as": "ana",
+   "method": "DELETE",
+   "path": "/feed/",
+   "query": [],
+   "at_ms": 114000,
+   "expect": null
+  },
+  {
+   "note": "no queda nada",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/feed",
+   "query": [],
+   "at_ms": 115000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "items": [],
+     "next_cursor": null
+    }
+   }
+  },
+  {
+   "note": "beto conserva lo suyo",
+   "op": "request",
+   "as": "beto",
+   "method": "GET",
+   "path": "/feed",
+   "query": [],
+   "at_ms": 116000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "items": [
+      {
+       "id": "b1",
+       "type": "nota",
+       "category": "activity",
+       "title": "Aviso",
+       "body": null,
+       "action_url": null,
+       "payload": {},
+       "scope": null,
+       "created_at": "1970-01-01T00:00:04.000Z",
+       "expires_at": null,
+       "read_at": null
+      }
+     ],
+     "next_cursor": null
+    }
+   }
+  }
+ ]
+}

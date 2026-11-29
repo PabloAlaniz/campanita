@@ -38,6 +38,7 @@ def notification_to_wire(item: Notification) -> dict[str, Any]:
         "scope": item.scope,
         "dedupe_key": item.dedupe_key,
         "created_at_ms": to_ms(item.created_at),
+        "expires_at_ms": None if item.expires_at is None else to_ms(item.expires_at),
         "read_at_ms": None if item.read_at is None else to_ms(item.read_at),
     }
 
@@ -69,14 +70,23 @@ async def run_store_vector(
 async def _run(store: NotificationStore, step: Mapping[str, Any]) -> Any:
     op = step["op"]
     if op == "add":
-        result = await store.add(Draft(**step["draft"]), id=step["id"], created_at=from_ms(step["at_ms"]))
+        expires = step.get("expires_at_ms")
+        result = await store.add(
+            Draft(**step["draft"]),
+            id=step["id"],
+            created_at=from_ms(step["at_ms"]),
+            expires_at=None if expires is None else from_ms(expires),
+        )
         return {"created": result.created, "notification": notification_to_wire(result.notification)}
     if op == "list":
         query = dict(step["query"])
         cursor = query.pop("cursor", None)
+        now = query.pop("now_ms", None)
         page = await store.list_feed(
             FeedQuery(
-                **query, cursor=None if cursor is None else (from_ms(cursor["created_at_ms"]), cursor["id"])
+                **query,
+                cursor=None if cursor is None else (from_ms(cursor["created_at_ms"]), cursor["id"]),
+                now=None if now is None else from_ms(now),
             )
         )
         return {
@@ -86,7 +96,13 @@ async def _run(store: NotificationStore, step: Mapping[str, Any]) -> Any:
             else {"created_at_ms": to_ms(page.next_cursor[0]), "id": page.next_cursor[1]},
         }
     if op == "count_unread":
-        return await store.count_unread(step["recipient_id"], scope=step["scope"], cap=step["cap"])
+        now = step.get("now_ms")
+        return await store.count_unread(
+            step["recipient_id"],
+            scope=step["scope"],
+            cap=step["cap"],
+            now=None if now is None else from_ms(now),
+        )
     if op == "mark_read":
         return await store.mark_read(step["id"], step["recipient_id"], from_ms(step["at_ms"]))
     if op == "mark_all_read":
@@ -97,6 +113,10 @@ async def _run(store: NotificationStore, step: Mapping[str, Any]) -> Any:
             scope=step["scope"],
             category=step["category"],
         )
+    if op == "delete":
+        return await store.delete(step["id"], step["recipient_id"])
+    if op == "purge":
+        return await store.purge(now=from_ms(step["now_ms"]), limit=step["limit"])
     raise ValueError(f"operación desconocida: {op}")
 
 

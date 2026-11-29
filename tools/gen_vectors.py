@@ -191,6 +191,7 @@ def fill(template: object, payload: dict) -> str:
 
 
 AUDIENCIAS = ("person", "group")
+TTL_MAX = 2**31 - 1
 
 
 def is_valid_catalog(catalog: object, policy: dict) -> bool:
@@ -199,9 +200,14 @@ def is_valid_catalog(catalog: object, policy: dict) -> bool:
     for type_id, entry in catalog.items():
         if len(type_id) > 128 or not TYPE_ID.fullmatch(type_id) or type(entry) is not dict:
             return False
-        if set(entry) - {"category", "title", "body", "audience"} or not {"category", "title"} <= set(entry):
+        claves = {"category", "title", "body", "audience", "ttl_seconds"}
+        if set(entry) - claves or not {"category", "title"} <= set(entry):
             return False
         if "audience" in entry and entry["audience"] not in AUDIENCIAS:
+            return False
+        if "ttl_seconds" in entry and not (
+            type(entry["ttl_seconds"]) is int and 1 <= entry["ttl_seconds"] <= TTL_MAX
+        ):
             return False
         if type(entry["category"]) is not str or entry["category"] not in policy:
             return False
@@ -908,6 +914,16 @@ def catalogo_validacion() -> dict:
         ("audiencia vacía", {"a": {**ok, "audience": ""}}, False),
         ("la audiencia es nula", {"a": {**ok, "audience": None}}, False),
         ("la audiencia no es texto", {"a": {**ok, "audience": ["group"]}}, False),
+        ("con vencimiento", {"a": {**ok, "ttl_seconds": 86400}}, True),
+        ("vencimiento de un segundo", {"a": {**ok, "ttl_seconds": 1}}, True),
+        ("vencimiento máximo", {"a": {**ok, "ttl_seconds": 2147483647}}, True),
+        ("vencimiento cero", {"a": {**ok, "ttl_seconds": 0}}, False),
+        ("vencimiento negativo", {"a": {**ok, "ttl_seconds": -1}}, False),
+        ("vencimiento más allá del máximo", {"a": {**ok, "ttl_seconds": 2147483648}}, False),
+        ("vencimiento con decimales", {"a": {**ok, "ttl_seconds": 1.5}}, False),
+        ("vencimiento como texto", {"a": {**ok, "ttl_seconds": "86400"}}, False),
+        ("vencimiento booleano", {"a": {**ok, "ttl_seconds": True}}, False),
+        ("vencimiento nulo", {"a": {**ok, "ttl_seconds": None}}, False),
     ]
     cases = []
     for note, catalog, valid in casos:
@@ -1007,29 +1023,35 @@ class Modelo:
     def __init__(self) -> None:
         self.rows: list[dict] = []
 
-    def add(self, draft: dict, new_id: str, at_ms: int) -> dict:
+    def add(self, draft: dict, new_id: str, at_ms: int, expires_ms: int | None = None) -> dict:
         if draft["dedupe_key"] is not None:
             for row in self.rows:
                 if row["recipient_id"] == draft["recipient_id"] and row["dedupe_key"] == draft["dedupe_key"]:
                     return {"created": False, "notification": dict(row)}
         if any(row["id"] == new_id for row in self.rows):
             return {"error": "duplicate_id"}
-        row = {"id": new_id, **draft, "created_at_ms": at_ms, "read_at_ms": None}
+        row = {"id": new_id, **draft, "created_at_ms": at_ms, "expires_at_ms": expires_ms, "read_at_ms": None}
         self.rows.append(row)
         return {"created": True, "notification": dict(row)}
 
-    def _visible(self, recipient_id: str, scope: str | None) -> list[dict]:
+    @staticmethod
+    def vencido(row: dict, now_ms: int | None) -> bool:
+        return now_ms is not None and row["expires_at_ms"] is not None and row["expires_at_ms"] <= now_ms
+
+    def _visible(self, recipient_id: str, scope: str | None, now_ms: int | None = None) -> list[dict]:
         return [
             row
             for row in self.rows
-            if row["recipient_id"] == recipient_id and (scope is None or row["scope"] in (None, scope))
+            if row["recipient_id"] == recipient_id
+            and (scope is None or row["scope"] in (None, scope))
+            and not self.vencido(row, now_ms)
         ]
 
     def list(self, query: dict) -> dict:
         limit = query["limit"]
         if type(limit) is not int or limit < 1:
             return {"error": "invalid_limit"}
-        rows = self._visible(query["recipient_id"], query.get("scope"))
+        rows = self._visible(query["recipient_id"], query.get("scope"), query.get("now_ms"))
         if query.get("unread_only"):
             rows = [row for row in rows if row["read_at_ms"] is None]
         if query.get("category") is not None:
@@ -1048,10 +1070,12 @@ class Modelo:
             else {"created_at_ms": last["created_at_ms"], "id": last["id"]},
         }
 
-    def count_unread(self, recipient_id: str, scope: str | None, cap: object) -> object:
+    def count_unread(
+        self, recipient_id: str, scope: str | None, cap: object, now_ms: int | None = None
+    ) -> object:
         if cap is not None and (type(cap) is not int or cap < 1):
             return {"error": "invalid_cap"}
-        total = sum(1 for row in self._visible(recipient_id, scope) if row["read_at_ms"] is None)
+        total = sum(1 for row in self._visible(recipient_id, scope, now_ms) if row["read_at_ms"] is None)
         return total if cap is None else min(total, cap)
 
     def mark_read(self, notification_id: str, recipient_id: str, at_ms: int) -> bool:
@@ -1060,6 +1084,7 @@ class Modelo:
                 row["id"] == notification_id
                 and row["recipient_id"] == recipient_id
                 and row["read_at_ms"] is None
+                and not self.vencido(row, at_ms)
             ):
                 row["read_at_ms"] = at_ms
                 return True
@@ -1067,12 +1092,30 @@ class Modelo:
 
     def mark_all_read(self, recipient_id, before_ms, at_ms, scope, category) -> int:
         changed = 0
-        for row in self._visible(recipient_id, scope):
+        for row in self._visible(recipient_id, scope, at_ms):
             pendiente = row["read_at_ms"] is None and row["created_at_ms"] < before_ms
             if pendiente and category in (None, row["category"]):
                 row["read_at_ms"] = at_ms
                 changed += 1
         return changed
+
+    def delete(self, notification_id: str, recipient_id: str) -> bool:
+        for row in self.rows:
+            if row["id"] == notification_id and row["recipient_id"] == recipient_id:
+                self.rows.remove(row)
+                return True
+        return False
+
+    def purge(self, now_ms: int, limit: object) -> object:
+        if type(limit) is not int or limit < 1:
+            return {"error": "invalid_limit"}
+        vencidos = sorted(
+            (row for row in self.rows if self.vencido(row, now_ms)),
+            key=lambda row: (row["expires_at_ms"], row["id"]),
+        )[:limit]
+        for row in vencidos:
+            self.rows.remove(row)
+        return len(vencidos)
 
 
 def aviso(recipient="ana", category="activity", title="Aviso", **extra) -> dict:
@@ -1102,19 +1145,30 @@ class Guion:
         self.steps.append({"note": note, "op": op, **args, "expect": expect})
         return expect
 
-    def add(self, note, new_id, at_ms, **draft):
+    def add(self, note, new_id, at_ms, expires_ms=None, **draft):
         d = aviso(**draft)
-        return self._step(
-            note, "add", {"draft": d, "id": new_id, "at_ms": at_ms}, self.modelo.add(d, new_id, at_ms)
-        )
+        args = {"draft": d, "id": new_id, "at_ms": at_ms}
+        if expires_ms is not None:
+            args["expires_at_ms"] = expires_ms
+        return self._step(note, "add", args, self.modelo.add(d, new_id, at_ms, expires_ms))
 
     def list(self, note, **query):
         query.setdefault("recipient_id", "ana")
         return self._step(note, "list", {"query": query}, self.modelo.list(query))
 
-    def count(self, note, recipient="ana", scope=None, cap=None):
+    def count(self, note, recipient="ana", scope=None, cap=None, now_ms=None):
         args = {"recipient_id": recipient, "scope": scope, "cap": cap}
-        return self._step(note, "count_unread", args, self.modelo.count_unread(recipient, scope, cap))
+        if now_ms is not None:
+            args["now_ms"] = now_ms
+        return self._step(note, "count_unread", args, self.modelo.count_unread(recipient, scope, cap, now_ms))
+
+    def delete(self, note, new_id, recipient="ana"):
+        args = {"id": new_id, "recipient_id": recipient}
+        return self._step(note, "delete", args, self.modelo.delete(new_id, recipient))
+
+    def purge(self, note, now_ms, limit):
+        args = {"now_ms": now_ms, "limit": limit}
+        return self._step(note, "purge", args, self.modelo.purge(now_ms, limit))
 
     def read(self, note, new_id, at_ms, recipient="ana"):
         args = {"id": new_id, "recipient_id": recipient, "at_ms": at_ms}
@@ -1378,6 +1432,62 @@ def bandeja_personas() -> dict:
     )
     assert ids(g.list("ni el destinatario", limit=10, recipient_id="Ana")) == []
     return vector("bandeja/personas", "bandeja", g.steps)
+
+
+def bandeja_vencimiento() -> dict:
+    g = Guion()
+    g.add("vence a los 10 segundos", "n1", 1000, expires_ms=11000)
+    g.add("no vence", "n2", 2000)
+    g.add("vence a los 5 segundos", "n3", 3000, expires_ms=8000, scope="acme")
+    g.add("otro que no vence, de otra persona", "b1", 4000, recipient="beto", expires_ms=5000)
+    assert ids(g.list("sin `now`, se ve todo", limit=10)) == ["n3", "n2", "n1"]
+    assert ids(g.list("antes de que venza nada", limit=10, now_ms=7999)) == ["n3", "n2", "n1"]
+    assert ids(g.list("vence justo en `expires_at`", limit=10, now_ms=8000)) == ["n2", "n1"]
+    assert ids(g.list("después de los dos", limit=10, now_ms=20000)) == ["n2"]
+    assert ids(g.list("con ámbito, también", limit=10, scope="acme", now_ms=9000)) == ["n2", "n1"]
+    assert ids(g.list("lo vencido no ocupa lugar en la página", limit=1, now_ms=9000))[0] == "n2"
+    assert g.count("sin `now`, se cuenta todo") == 3
+    assert g.count("con `now`, lo vencido no cuenta", now_ms=9000) == 2
+    assert g.count("con tope y `now`", cap=1, now_ms=20000) == 1
+    assert g.read("leer lo vencido en ese instante no hace nada", "n3", 9000) is False
+    assert g.read("leer antes de que venza, sí", "n1", 10999) is True
+    assert g.read_all("marcar todo no toca ni cuenta lo vencido", 99000, 9000) == 1
+    assert ids(g.list("n3 sigue sin leer, pero no se ve", limit=10, unread_only=True, now_ms=9000)) == []
+    assert ids(g.list("y sin `now` sigue ahí, sin leer", limit=10, unread_only=True)) == ["n3"]
+    again = g.add(
+        "la clave de un aviso vencido sigue valiendo", "n4", 30000, expires_ms=40000, dedupe_key="k"
+    )
+    assert again["created"]
+    dup = g.add("un repetido de uno vencido no crea otro", "n5", 50000, dedupe_key="k")
+    assert not dup["created"] and dup["notification"]["id"] == "n4"
+    return vector("bandeja/vencimiento", "bandeja", g.steps)
+
+
+def bandeja_borrar() -> dict:
+    g = Guion()
+    g.add("uno", "n1", 1000, expires_ms=5000)
+    g.add("dos", "n2", 2000, expires_ms=5000)
+    g.add("tres", "n3", 3000, expires_ms=4000)
+    g.add("cuatro, no vence", "n4", 4000, dedupe_key="k")
+    g.add("de beto", "b1", 1000, recipient="beto", expires_ms=3000)
+    assert g.delete("beto no borra lo de ana", "n4", recipient="beto") is False
+    assert g.delete("uno que no existe", "zz") is False
+    assert g.delete("borrar uno", "n4") is True
+    assert g.delete("borrarlo de nuevo", "n4") is False
+    assert ids(g.list("ya no está", limit=10)) == ["n3", "n2", "n1"]
+    assert g.add("borrar libera la clave", "n5", 6000, dedupe_key="k")["created"]
+    assert g.add("y libera el id", "n4", 7000)["created"]
+    assert g.purge("el límite tiene que ser mayor que cero", 10000, 0) == {"error": "invalid_limit"}
+    assert g.purge("el límite no puede ser nulo", 10000, None) == {"error": "invalid_limit"}
+    assert g.purge("nada vencido todavía", 2999, 10) == 0
+    assert g.purge("purgar es de todas las personas", 3000, 10) == 1
+    assert ids(g.list("beto ya no tiene nada", limit=10, recipient_id="beto")) == []
+    assert g.purge("por tandas: primero lo que venció antes", 5000, 2) == 2
+    assert ids(g.list("queda el que venció después con id mayor", limit=10)) == ["n4", "n5", "n2"]
+    assert g.purge("la tanda siguiente", 5000, 2) == 1
+    assert g.purge("lo que no vence no se purga", 99999999, 10) == 0
+    assert ids(g.list("queda lo que no vence", limit=10)) == ["n4", "n5"]
+    return vector("bandeja/borrar", "bandeja", g.steps)
 
 
 # ---------------------------------------------------------------------------
@@ -1972,14 +2082,18 @@ class Recorrido:
         group = self.catalog[draft["type"]].get("audience") == "group"
         if not members_ok(members, group):
             return {"error": {"reason": "invalid_field", "detail": "members"}}
-        added = self.store.add(draft, new_id, at_ms)
+        ttl = self.catalog[draft["type"]].get("ttl_seconds")
+        expires_ms = None if ttl is None else at_ms + ttl * 1000
+        added = self.store.add(draft, new_id, at_ms, expires_ms)
         if "error" in added:
             return {"error": {"reason": added["error"], "detail": None}}
         if not added["created"]:
             return {**added, "copies": [], "attempted": [], "deliveries": {}}
         copies = []
         for member in members or []:
-            copy = self.store.add({**draft, "recipient_id": member["recipient_id"]}, member["id"], at_ms)
+            copy = self.store.add(
+                {**draft, "recipient_id": member["recipient_id"]}, member["id"], at_ms, expires_ms
+            )
             if "error" in copy:
                 return {"error": {"reason": copy["error"], "detail": None}}
             copies.append(copy)
@@ -2453,6 +2567,46 @@ def recorrido_miembros() -> dict:
     return recorrido_vector("recorrido/miembros", r)
 
 
+RECORRIDO_CATALOGO_VENCE = {
+    **RECORRIDO_CATALOGO,
+    "code.sent": {"category": "security", "title": "Tu código es {code}", "ttl_seconds": 600},
+    "report.ready": {
+        "category": "digest",
+        "title": "Informe: {name}",
+        "audience": "group",
+        "ttl_seconds": 60,
+    },
+}
+
+
+def recorrido_vencimiento() -> dict:
+    r = Recorrido(RECORRIDO_POLITICA, RECORRIDO_CATALOGO_VENCE, ["email"])
+    got = r.notify(
+        "un tipo con `ttl_seconds` guarda cuándo vence",
+        {"type": "code.sent", "recipient_id": "ana", "payload": {"code": "123"}},
+        "n1",
+        1000,
+    )
+    assert got["notification"]["expires_at_ms"] == 601000
+    got = r.notify(
+        "uno sin `ttl_seconds` no vence",
+        {"type": "comment.new", "recipient_id": "ana", "payload": {"author": "Beto", "excerpt": "Hola"}},
+        "n2",
+        2000,
+    )
+    assert got["notification"]["expires_at_ms"] is None
+    got = r.notify(
+        "las copias de un grupo vencen con el aviso",
+        {"type": "report.ready", "recipient_id": "equipo", "payload": {"name": "Marzo"}},
+        "n3",
+        3000,
+        members=[{"recipient_id": "ana", "id": "c1"}],
+    )
+    assert got["notification"]["expires_at_ms"] == 63000
+    assert got["copies"][0]["notification"]["expires_at_ms"] == 63000
+    return recorrido_vector("recorrido/vencimiento", r)
+
+
 def recorrido_vector(vector_id: str, r: Recorrido) -> dict:
     return {
         "spec": SPEC,
@@ -2661,6 +2815,7 @@ def en_el_cable(row: dict) -> dict:
         "payload": row["payload"],
         "scope": row["scope"],
         "created_at": iso(row["created_at_ms"]),
+        "expires_at": None if row["expires_at_ms"] is None else iso(row["expires_at_ms"]),
         "read_at": None if row["read_at_ms"] is None else iso(row["read_at_ms"]),
     }
 
@@ -2682,8 +2837,12 @@ class Servidor:
 
     def atender(self, who, method, path, query, body, raw, at_ms) -> dict | None:
         id_read = re.fullmatch(r"/feed/([^/]+)/read", path)
+        # `/feed/read-all` es la ruta de marcar todo, no un aviso con ese id.
+        id_only = None if path in RUTAS else re.fullmatch(r"/feed/([^/]+)", path)
         if id_read:
             allowed = ("POST",)
+        elif id_only:
+            allowed = ("DELETE",)
         elif path in RUTAS:
             allowed = RUTAS[path] if isinstance(RUTAS[path], tuple) else (RUTAS[path],)
         else:
@@ -2700,14 +2859,17 @@ class Servidor:
         if id_read:
             row_id = urllib.parse.unquote(id_read.group(1))
             return ok({"changed": self.modelo.mark_read(row_id, who, at_ms)})
+        if id_only:
+            row_id = urllib.parse.unquote(id_only.group(1))
+            return ok({"deleted": self.modelo.delete(row_id, who)})
         if path == "/feed":
-            return self.feed(who, params)
+            return self.feed(who, params, at_ms)
         if path == "/unread-count":
             cap_text = params.get("cap", "99")
             if not DECIMAL.fullmatch(cap_text) or int(cap_text) > 1000:
                 return falla(400, "invalid_cap")
             cap = int(cap_text)
-            n = self.modelo.count_unread(who, params.get("scope"), cap + 1)
+            n = self.modelo.count_unread(who, params.get("scope"), cap + 1, at_ms)
             return ok({"count": min(n, cap), "capped": n > cap})
         if path == "/feed/read-all":
             return self.read_all(who, body, raw, at_ms)
@@ -2715,7 +2877,7 @@ class Servidor:
             return self.preferencias(who, method, params.get("scope"), body, raw)
         return self.horario(who, method, body, raw)
 
-    def feed(self, who: str, params: dict) -> dict:
+    def feed(self, who: str, params: dict, at_ms: int) -> dict:
         limit_text = params.get("limit", "20")
         if not DECIMAL.fullmatch(limit_text) or int(limit_text) > 100:
             return falla(400, "invalid_limit")
@@ -2734,6 +2896,7 @@ class Servidor:
                 "unread_only": params.get("unread_only") == "true",
                 "category": params.get("category"),
                 "scope": params.get("scope"),
+                "now_ms": at_ms,
             }
         )
         edge = page["next_cursor"]
@@ -2796,12 +2959,13 @@ class Pedidos:
         self.steps: list[dict] = []
         self.clock = 100_000
 
-    def add(self, note, new_id, at_ms, **draft) -> None:
+    def add(self, note, new_id, at_ms, expires_ms=None, **draft) -> None:
         d = aviso(**draft)
-        expect = self.servidor.modelo.add(d, new_id, at_ms)
-        self.steps.append(
-            {"note": note, "op": "add", "draft": d, "id": new_id, "at_ms": at_ms, "expect": expect}
-        )
+        expect = self.servidor.modelo.add(d, new_id, at_ms, expires_ms)
+        step = {"note": note, "op": "add", "draft": d, "id": new_id, "at_ms": at_ms}
+        if expires_ms is not None:
+            step["expires_at_ms"] = expires_ms
+        self.steps.append({**step, "expect": expect})
 
     def req(self, note, method, path, query=(), body=..., raw=None, who="ana"):
         self.clock += 1000
@@ -3068,6 +3232,37 @@ def http_preferencias() -> dict:
     return p.vector("http/preferencias")
 
 
+def http_vencimiento() -> dict:
+    p = Pedidos()
+    # El reloj del servidor empieza en 100000 y avanza un segundo por pedido.
+    p.add("vence en el pedido 3", "n1", 1000, expires_ms=103000)
+    p.add("no vence", "n2", 2000)
+    p.add("un id que es el nombre de la ruta de marcar todo", "read-all", 3000)
+    p.add("uno de beto", "b1", 4000, recipient="beto")
+    r = p.req("se ve con su vencimiento", "GET", "/feed")
+    assert items_of(r) == ["read-all", "n2", "n1"]
+    assert r["body"]["items"][2]["expires_at"] == iso(103000) and r["body"]["items"][1]["expires_at"] is None
+    assert p.req("cuenta lo que no venció", "GET", "/unread-count")["body"]["count"] == 3
+    assert items_of(p.req("vencido con la hora del servidor", "GET", "/feed")) == ["read-all", "n2"]
+    assert p.req("y no cuenta", "GET", "/unread-count")["body"]["count"] == 2
+    assert p.req("ni se marca", "POST", "/feed/n1/read")["body"] == {"changed": False}
+    assert code_of(p.req("borrar es DELETE", "GET", "/feed/n2")) == (405, "method_not_allowed")
+    assert code_of(p.req("sin persona", "DELETE", "/feed/n2", who=None)) == (401, "unauthenticated")
+    assert p.req("borrar uno", "DELETE", "/feed/n2")["body"] == {"deleted": True}
+    assert p.req("borrarlo de nuevo", "DELETE", "/feed/n2")["body"] == {"deleted": False}
+    assert p.req("lo de otra persona no", "DELETE", "/feed/b1")["body"] == {"deleted": False}
+    assert p.req("borrar lo vencido también", "DELETE", "/feed/n1")["body"] == {"deleted": True}
+    assert code_of(p.req("`read-all` es la ruta de marcar todo", "DELETE", "/feed/read-all")) == (
+        405,
+        "method_not_allowed",
+    )
+    assert p.req("codificado, es un id", "DELETE", "/feed/read%2Dall")["body"] == {"deleted": True}
+    assert p.req("sin id no es una ruta", "DELETE", "/feed/") is None
+    assert items_of(p.req("no queda nada", "GET", "/feed")) == []
+    assert items_of(p.req("beto conserva lo suyo", "GET", "/feed", who="beto")) == ["b1"]
+    return p.vector("http/vencimiento")
+
+
 def http_horario() -> dict:
     p = Pedidos()
     assert code_of(p.req("sin persona", "GET", "/quiet-hours", who=None)) == (401, "unauthenticated")
@@ -3126,6 +3321,8 @@ ALL = [
     bandeja_marcar_todo,
     bandeja_contador,
     bandeja_personas,
+    bandeja_vencimiento,
+    bandeja_borrar,
     guardadas_basico,
     guardadas_aislamiento,
     guardadas_restablecer,
@@ -3141,6 +3338,7 @@ ALL = [
     recorrido_silencio,
     recorrido_grupos,
     recorrido_miembros,
+    recorrido_vencimiento,
     canales_configurados,
     silencio_validacion,
     silencio_horario,
@@ -3150,6 +3348,7 @@ ALL = [
     http_bandeja,
     http_preferencias,
     http_horario,
+    http_vencimiento,
 ]
 
 

@@ -117,7 +117,13 @@ async def run_http_vector(vector: dict[str, Any], make: Callable[[], Stores]) ->
     )
     for index, step in enumerate(vector["steps"]):
         if step["op"] == "add":
-            await stores.store.add(Draft(**step["draft"]), id=step["id"], created_at=from_ms(step["at_ms"]))
+            expires = step.get("expires_at_ms")
+            await stores.store.add(
+                Draft(**step["draft"]),
+                id=step["id"],
+                created_at=from_ms(step["at_ms"]),
+                expires_at=None if expires is None else from_ms(expires),
+            )
             continue
         clock[0] = step["at_ms"]
         if "raw_body" in step:

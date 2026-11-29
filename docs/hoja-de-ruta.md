@@ -7,6 +7,8 @@
 - La bandeja: guardar sin duplicar, paginar por cursor, contar los no leídos y marcarlos como
   leídos, especificada como secuencias que cualquier base tiene que reproducir.
 - Las preferencias guardadas, especificadas de la misma forma.
+- Vencimiento y borrado: un tipo dice cuánto vive su aviso, lo vencido deja de verse aunque no se
+  haya borrado, y se borra uno por uno o por tandas.
 - Restablecer preferencias: `null` en una celda la devuelve al valor de la política, y la matriz
   marca qué celdas se pueden restablecer.
 - Un canal grabador para los tests de quien integra, que deja pasar el aviso por las reglas de
@@ -46,8 +48,7 @@
 5. **Un servicio listo para desplegar.** El contrato HTTP en un proceso propio, con su base, para
    quien no quiera embeber la librería.
 6. **Avisos en varios idiomas.** El payload ya se guarda entero para poder redactar de nuevo.
-7. **Vencimiento y borrado** de avisos viejos.
-8. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no
+7. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no
    molestar. Depende del registro de entregas.
 
 ## Fuera de alcance

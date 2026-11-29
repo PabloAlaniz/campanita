@@ -1,0 +1,234 @@
+{
+ "spec": "0",
+ "id": "recorrido/vencimiento",
+ "kind": "recorrido",
+ "policy": {
+  "security": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": true,
+    "locked": true
+   },
+   "sms": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "activity": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": false
+   },
+   "push": {
+    "default": true
+   },
+   "sms": {
+    "default": false
+   }
+  },
+  "digest": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": true
+   }
+  },
+  "quiet": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  }
+ },
+ "catalog": {
+  "login.new": {
+   "category": "security",
+   "title": "Nuevo inicio de sesión desde {device}"
+  },
+  "comment.new": {
+   "category": "activity",
+   "title": "{author} comentó",
+   "body": "{excerpt}"
+  },
+  "digest.weekly": {
+   "category": "digest",
+   "title": "Tu resumen de la semana"
+  },
+  "note.saved": {
+   "category": "quiet",
+   "title": "Nota guardada"
+  },
+  "code.sent": {
+   "category": "security",
+   "title": "Tu código es {code}",
+   "ttl_seconds": 600
+  },
+  "report.ready": {
+   "category": "digest",
+   "title": "Informe: {name}",
+   "audience": "group",
+   "ttl_seconds": 60
+  }
+ },
+ "channels": [
+  "email"
+ ],
+ "steps": [
+  {
+   "note": "un tipo con `ttl_seconds` guarda cuándo vence",
+   "op": "notify",
+   "event": {
+    "type": "code.sent",
+    "recipient_id": "ana",
+    "payload": {
+     "code": "123"
+    }
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "code.sent",
+     "category": "security",
+     "title": "Tu código es 123",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "code": "123"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 1000,
+     "expires_at_ms": 601000,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "email"
+    ],
+    "deliveries": {
+     "email": "sent"
+    }
+   }
+  },
+  {
+   "note": "uno sin `ttl_seconds` no vence",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    }
+   },
+   "id": "n2",
+   "at_ms": 2000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n2",
+     "recipient_id": "ana",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 2000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [],
+    "deliveries": {}
+   }
+  },
+  {
+   "note": "las copias de un grupo vencen con el aviso",
+   "op": "notify",
+   "event": {
+    "type": "report.ready",
+    "recipient_id": "equipo",
+    "payload": {
+     "name": "Marzo"
+    }
+   },
+   "id": "n3",
+   "at_ms": 3000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n3",
+     "recipient_id": "equipo",
+     "type": "report.ready",
+     "category": "digest",
+     "title": "Informe: Marzo",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "name": "Marzo"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 3000,
+     "expires_at_ms": 63000,
+     "read_at_ms": null
+    },
+    "copies": [
+     {
+      "created": true,
+      "notification": {
+       "id": "c1",
+       "recipient_id": "ana",
+       "type": "report.ready",
+       "category": "digest",
+       "title": "Informe: Marzo",
+       "body": null,
+       "action_url": null,
+       "payload": {
+        "name": "Marzo"
+       },
+       "scope": null,
+       "dedupe_key": null,
+       "created_at_ms": 3000,
+       "expires_at_ms": 63000,
+       "read_at_ms": null
+      }
+     }
+    ],
+    "attempted": [
+     "email"
+    ],
+    "deliveries": {
+     "email": "sent"
+    }
+   },
+   "members": [
+    {
+     "recipient_id": "ana",
+     "id": "c1"
+    }
+   ]
+  }
+ ]
+}

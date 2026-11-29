@@ -34,6 +34,7 @@ export function notificationToWire(item: Notification): Wire {
     scope: item.scope,
     dedupe_key: item.dedupeKey,
     created_at_ms: item.createdAt.getTime(),
+    expires_at_ms: item.expiresAt == null ? null : item.expiresAt.getTime(),
     read_at_ms: item.readAt === null ? null : item.readAt.getTime(),
   };
 }
@@ -167,9 +168,14 @@ export async function runQuietHoursVector(
 async function run(store: NotificationStore, step: Wire): Promise<unknown> {
   const text = (key: string): string => step[key] as string;
   const at = (key: string): Date => new Date(step[key] as number);
+  const maybe = (wire: Wire, key: string): Date | null => (wire[key] == null ? null : new Date(wire[key] as number));
   switch (step['op']) {
     case 'add': {
-      const result = await store.add(draftFromWire(step['draft'] as Wire), { id: text('id'), createdAt: at('at_ms') });
+      const result = await store.add(draftFromWire(step['draft'] as Wire), {
+        id: text('id'),
+        createdAt: at('at_ms'),
+        expiresAt: maybe(step, 'expires_at_ms'),
+      });
       return { created: result.created, notification: notificationToWire(result.notification) };
     }
     case 'list': {
@@ -182,6 +188,7 @@ async function run(store: NotificationStore, step: Wire): Promise<unknown> {
         unreadOnly: query['unread_only'] === true,
         category: (query['category'] ?? null) as string | null,
         scope: (query['scope'] ?? null) as string | null,
+        now: maybe(query, 'now_ms'),
       });
       return {
         items: page.items.map(notificationToWire),
@@ -195,6 +202,7 @@ async function run(store: NotificationStore, step: Wire): Promise<unknown> {
       return store.countUnread(text('recipient_id'), {
         scope: step['scope'] as string | null,
         cap: step['cap'] as number | null,
+        now: maybe(step, 'now_ms'),
       });
     case 'mark_read':
       return store.markRead(text('id'), text('recipient_id'), at('at_ms'));
@@ -205,6 +213,10 @@ async function run(store: NotificationStore, step: Wire): Promise<unknown> {
         scope: step['scope'] as string | null,
         category: step['category'] as string | null,
       });
+    case 'delete':
+      return store.delete(text('id'), text('recipient_id'));
+    case 'purge':
+      return store.purge({ now: at('now_ms'), limit: step['limit'] as number });
     default:
       throw new TypeError(`operación desconocida: ${String(step['op'])}`);
   }
@@ -270,7 +282,12 @@ export async function runHttpVector(
     const where = `${vector.id} paso ${index} (${String(step['note'])})`;
     if (step['op'] === 'add') {
       const draft = draftFromWire(step['draft'] as Wire);
-      await store.add(draft, { id: step['id'] as string, createdAt: new Date(step['at_ms'] as number) });
+      const expires = step['expires_at_ms'] as number | undefined;
+      await store.add(draft, {
+        id: step['id'] as string,
+        createdAt: new Date(step['at_ms'] as number),
+        expiresAt: expires === undefined ? null : new Date(expires),
+      });
       continue;
     }
     clock = step['at_ms'] as number;

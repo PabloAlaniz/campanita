@@ -275,3 +275,36 @@ def test_sqlite_el_horario_lo_ve_otra_conexion(tmp_path: Path) -> None:
 def test_sqlite_el_nombre_de_la_tabla_de_horarios_se_valida() -> None:
     with pytest.raises(ValueError, match="identificador"):
         SqliteQuietHoursStore(sqlite3.connect(":memory:"), table="x; DROP TABLE y")
+
+
+def test_sqlite_agrega_el_vencimiento_a_una_tabla_vieja() -> None:
+    async def run() -> None:
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        # La tabla como la creaba la versión anterior, con un aviso guardado.
+        db.executescript(
+            """
+            CREATE TABLE campanita_notifications (
+                id TEXT PRIMARY KEY, recipient_id TEXT NOT NULL, type TEXT NOT NULL,
+                category TEXT NOT NULL, title TEXT NOT NULL, body TEXT, action_url TEXT,
+                payload TEXT NOT NULL, scope TEXT, dedupe_key TEXT,
+                created_at_ms INTEGER NOT NULL, read_at_ms INTEGER
+            );
+            INSERT INTO campanita_notifications VALUES
+                ('viejo', 'ana', 'nota', 'activity', 'Aviso', NULL, NULL, '{}', NULL, NULL, 1000, NULL);
+            """
+        )
+        store = SqliteStore(db)
+        store.create_schema()
+        store.create_schema()  # dos veces no rompe nada
+        at = datetime(2026, 1, 1, tzinfo=UTC)
+        await store.add(
+            Draft("ana", "nota", "activity", "Nuevo", None, None, {}, None, None),
+            id="nuevo",
+            created_at=at,
+            expires_at=at + timedelta(seconds=10),
+        )
+        page = await store.list_feed(FeedQuery("ana", limit=10, now=at + timedelta(seconds=10)))
+        assert [item.id for item in page.items] == ["viejo"]
+        assert page.items[0].expires_at is None
+
+    asyncio.run(run())

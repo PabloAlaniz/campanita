@@ -27,12 +27,18 @@ export interface NotificationStore {
    * Revisar la clave y guardar tiene que ser atómico: dos pedidos a la vez con
    * la misma clave dejan un solo aviso. Rechaza con `StoreError('duplicate_id')`.
    */
-  add(draft: Draft, options: { id: string; createdAt: Date }): Promise<AddResult>;
+  add(draft: Draft, options: { id: string; createdAt: Date; expiresAt?: Date | null }): Promise<AddResult>;
   /** La bandeja, del más nuevo al más viejo. Rechaza con `StoreError('invalid_limit')`. */
   listFeed(query: FeedQuery): Promise<FeedPage>;
-  /** Cuántos sin leer. Con `cap`, deja de contar al llegar a ese número. */
-  countUnread(recipientId: string, options?: { scope?: string | null; cap?: number | null }): Promise<number>;
-  /** `true` sólo si hubo transición. Marcar dos veces no mueve la hora. */
+  /**
+   * Cuántos sin leer. Con `cap`, deja de contar al llegar a ese número. Con
+   * `now`, lo vencido en ese instante no cuenta.
+   */
+  countUnread(
+    recipientId: string,
+    options?: { scope?: string | null; cap?: number | null; now?: Date | null },
+  ): Promise<number>;
+  /** `true` sólo si hubo transición. Marcar dos veces no mueve la hora. Lo vencido en `readAt` no se marca. */
   markRead(id: string, recipientId: string, readAt: Date): Promise<boolean>;
   /**
    * Marca lo creado antes de `before`, para no tocar lo que llegó después de lo
@@ -42,6 +48,14 @@ export interface NotificationStore {
     recipientId: string,
     options: { before: Date; readAt: Date; scope?: string | null; category?: string | null },
   ): Promise<number>;
+  /** Borra un aviso de esa persona. `false` si no había. */
+  delete(id: string, recipientId: string): Promise<boolean>;
+  /**
+   * Borra hasta `limit` avisos vencidos en `now`, de cualquier persona,
+   * empezando por lo que venció antes. Devuelve cuántos borró. Rechaza con
+   * `StoreError('invalid_limit')`.
+   */
+  purge(options: { now: Date; limit: number }): Promise<number>;
 }
 
 /**

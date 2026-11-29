@@ -51,7 +51,7 @@ _PREFERENCES = "campanita_preferences"
 _QUIET_HOURS = "campanita_quiet_hours"
 _COLUMNS = (
     "id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key,"
-    " created_at_ms, read_at_ms"
+    " created_at_ms, read_at_ms, expires_at_ms"
 )
 
 
@@ -112,11 +112,15 @@ def postgres_schema(
     scope         TEXT,
     dedupe_key    TEXT,
     created_at_ms BIGINT NOT NULL,
-    read_at_ms    BIGINT
+    read_at_ms    BIGINT,
+    expires_at_ms BIGINT
 )""",
+        # Para una tabla de una versión anterior, que no tenía la columna.
+        f"ALTER TABLE {n} ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT",
         f"CREATE UNIQUE INDEX IF NOT EXISTS {n}_dedupe ON {n} (recipient_id, dedupe_key)"
         " WHERE dedupe_key IS NOT NULL",
         f"CREATE INDEX IF NOT EXISTS {n}_feed ON {n} (recipient_id, created_at_ms DESC, id DESC)",
+        f"CREATE INDEX IF NOT EXISTS {n}_exp ON {n} (expires_at_ms, id) WHERE expires_at_ms IS NOT NULL",
         # "Sin ámbito" y "ámbito de texto vacío" son cosas distintas, y un NULL
         # no entra en una clave primaria: `has_scope` los separa.
         f"""CREATE TABLE IF NOT EXISTS {p} (
@@ -182,17 +186,19 @@ class PostgresStore(_Base):
 
     async def create_schema(self) -> None:
         """Crea la tabla y los índices si no existen."""
-        await self._create(postgres_schema(notifications=self._table)[:3])
+        await self._create(postgres_schema(notifications=self._table)[:5])
 
-    async def add(self, draft: Draft, *, id: str, created_at: datetime) -> AddResult:
-        item = Notification.from_draft(draft, id=id, created_at=created_at)
+    async def add(
+        self, draft: Draft, *, id: str, created_at: datetime, expires_at: datetime | None = None
+    ) -> AddResult:
+        item = Notification.from_draft(draft, id=id, created_at=created_at, expires_at=expires_at)
         async with self._cursor() as cursor:
             # Una sola sentencia: si el identificador o la clave ya existen, no
             # inserta. Si otro pedido está guardando la misma clave, Postgres
             # espera a que termine, así que la búsqueda de abajo encuentra su aviso.
             await cursor.execute(
                 f"INSERT INTO {self._table} ({_COLUMNS})"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL) ON CONFLICT DO NOTHING",
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s) ON CONFLICT DO NOTHING",
                 (
                     item.id,
                     item.recipient_id,
@@ -205,6 +211,7 @@ class PostgresStore(_Base):
                     item.scope,
                     item.dedupe_key,
                     to_ms(item.created_at),
+                    None if item.expires_at is None else to_ms(item.expires_at),
                 ),
             )
             if cursor.rowcount > 0:
@@ -222,7 +229,7 @@ class PostgresStore(_Base):
 
     async def list_feed(self, query: FeedQuery) -> FeedPage:
         limit = check_limit(query.limit)
-        where, params = _visible(query.recipient_id, query.scope)
+        where, params = _visible(query.recipient_id, query.scope, query.now)
         if query.unread_only:
             where += " AND read_at_ms IS NULL"
         if query.category is not None:
@@ -244,10 +251,15 @@ class PostgresStore(_Base):
         return FeedPage(page, (page[-1].created_at, page[-1].id) if page and more else None)
 
     async def count_unread(
-        self, recipient_id: str, *, scope: str | None = None, cap: int | None = None
+        self,
+        recipient_id: str,
+        *,
+        scope: str | None = None,
+        cap: int | None = None,
+        now: datetime | None = None,
     ) -> int:
         cap = check_cap(cap)
-        where, params = _visible(recipient_id, scope)
+        where, params = _visible(recipient_id, scope, now)
         inner = f"SELECT 1 FROM {self._table} WHERE {where} AND read_at_ms IS NULL"
         if cap is not None:
             inner += " LIMIT %s"
@@ -261,8 +273,9 @@ class PostgresStore(_Base):
         async with self._cursor() as cursor:
             await cursor.execute(
                 f"UPDATE {self._table} SET read_at_ms = %s"
-                " WHERE id = %s AND recipient_id = %s AND read_at_ms IS NULL",
-                (to_ms(read_at), id, recipient_id),
+                " WHERE id = %s AND recipient_id = %s AND read_at_ms IS NULL"
+                " AND (expires_at_ms IS NULL OR expires_at_ms > %s)",
+                (to_ms(read_at), id, recipient_id, to_ms(read_at)),
             )
             return cursor.rowcount == 1
 
@@ -275,7 +288,7 @@ class PostgresStore(_Base):
         scope: str | None = None,
         category: str | None = None,
     ) -> int:
-        where, params = _visible(recipient_id, scope)
+        where, params = _visible(recipient_id, scope, read_at)
         where += " AND read_at_ms IS NULL AND created_at_ms < %s"
         params.append(to_ms(before))
         if category is not None:
@@ -288,11 +301,37 @@ class PostgresStore(_Base):
             )
             return cursor.rowcount
 
+    async def delete(self, id: str, recipient_id: str) -> bool:
+        async with self._cursor() as cursor:
+            await cursor.execute(
+                f"DELETE FROM {self._table} WHERE id = %s AND recipient_id = %s", (id, recipient_id)
+            )
+            return cursor.rowcount == 1
 
-def _visible(recipient_id: str, scope: str | None) -> tuple[str, list[object]]:
-    if scope is None:
-        return "recipient_id = %s", [recipient_id]
-    return "recipient_id = %s AND (scope IS NULL OR scope = %s)", [recipient_id, scope]
+    async def purge(self, *, now: datetime, limit: int) -> int:
+        limit = check_limit(limit)
+        async with self._cursor() as cursor:
+            # `SKIP LOCKED`: dos procesos que purgan a la vez no se esperan ni
+            # borran dos veces la misma fila.
+            await cursor.execute(
+                f"DELETE FROM {self._table} WHERE id IN ("
+                f" SELECT id FROM {self._table} WHERE expires_at_ms <= %s"
+                " ORDER BY expires_at_ms, id LIMIT %s FOR UPDATE SKIP LOCKED)",
+                (to_ms(now), limit),
+            )
+            return cursor.rowcount
+
+
+def _visible(recipient_id: str, scope: str | None, now: datetime | None = None) -> tuple[str, list[object]]:
+    where = "recipient_id = %s"
+    params: list[object] = [recipient_id]
+    if scope is not None:
+        where += " AND (scope IS NULL OR scope = %s)"
+        params.append(scope)
+    if now is not None:
+        where += " AND (expires_at_ms IS NULL OR expires_at_ms > %s)"
+        params.append(to_ms(now))
+    return where, params
 
 
 def _row(row: tuple[Any, ...]) -> Notification:
@@ -309,6 +348,7 @@ def _row(row: tuple[Any, ...]) -> Notification:
         dedupe_key,
         created,
         read,
+        expires,
     ) = row
     return Notification(
         id=id,
@@ -323,6 +363,7 @@ def _row(row: tuple[Any, ...]) -> Notification:
         dedupe_key=dedupe_key,
         created_at=from_ms(int(created)),
         read_at=None if read is None else from_ms(int(read)),
+        expires_at=None if expires is None else from_ms(int(expires)),
     )
 
 
@@ -334,7 +375,7 @@ class PostgresPreferenceStore(_Base):
 
     async def create_schema(self) -> None:
         """Crea la tabla si no existe."""
-        await self._create(postgres_schema(preferences=self._table)[3:4])
+        await self._create(postgres_schema(preferences=self._table)[5:6])
 
     async def get_overrides(self, recipient_id: str, *, scope: str | None = None) -> Overrides:
         async with self._cursor() as cursor:
@@ -400,7 +441,7 @@ class PostgresQuietHoursStore(_Base):
 
     async def create_schema(self) -> None:
         """Crea la tabla si no existe."""
-        await self._create(postgres_schema(quiet_hours=self._table)[4:5])
+        await self._create(postgres_schema(quiet_hours=self._table)[6:7])
 
     async def get_quiet_hours(self, recipient_id: str) -> QuietHours | None:
         async with self._cursor() as cursor:

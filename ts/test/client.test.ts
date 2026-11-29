@@ -50,6 +50,16 @@ describe('el cliente', () => {
     expect(await client.unreadCount()).toEqual({ count: 1, capped: false });
   });
 
+  it('borra un aviso, también uno cuyo id es `read-all`', async () => {
+    const { client, add } = setup();
+    await add('n1', 1000);
+    await add('read-all', 2000);
+    expect(await client.deleteItem('n1')).toBe(true);
+    expect(await client.deleteItem('n1')).toBe(false);
+    expect(await client.deleteItem('read-all')).toBe(true);
+    expect((await client.feed()).items).toEqual([]);
+  });
+
   it('un error del contrato llega con su código', async () => {
     const { client } = setup();
     const error = await client.feed({ limit: 500 }).catch((e: unknown) => e);

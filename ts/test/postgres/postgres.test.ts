@@ -230,6 +230,7 @@ describe.skipIf(URL_ === undefined)('Postgres', () => {
         );
         expect(found.rows).toEqual([
           { indexname: `${name}_dedupe` },
+          { indexname: `${name}_exp` },
           { indexname: `${name}_feed` },
           { indexname: `${name}_pkey` },
         ]);

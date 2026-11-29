@@ -163,6 +163,37 @@ un Postgres de verdad, por `pg` y por postgres.js.
 Para otra base, escribí un adaptador que cumpla `NotificationStore` y probalo con
 `runStoreVector`: ver [`docs/puertos.md`](../docs/puertos.md).
 
+### Vencimiento y borrado
+
+Un tipo del catálogo puede decir cuánto vive un aviso en la bandeja, en segundos. Sin
+`ttl_seconds`, el aviso no vence: campanita no elige una duración.
+
+```ts
+const catalog = parseCatalog(
+  { 'codes.sent': { category: 'security', title: 'Tu código es {code}', ttl_seconds: 600 } },
+  policy,
+);
+```
+
+`Notifier` guarda cuándo vence cada aviso (y sus copias, si es de grupo). Lo vencido no se lista
+ni se cuenta cuando la consulta lleva el instante (`listFeed({ ..., now })`,
+`countUnread(id, { now })`; la bandeja por HTTP lo pasa siempre), y no se marca como leído.
+Borrarlo es otra cosa, y lo decide quien integra:
+
+```ts
+await store.delete('n1', 'user-7'); // uno, de esa persona
+await store.purge({ now: new Date(), limit: 500 }); // lo vencido, por tandas
+```
+
+`purge` borra primero lo que venció antes y devuelve cuántos borró: se llama desde un cron (en
+Workers, un `scheduled`) hasta que devuelve menos que `limit`. Mientras un aviso vencido no se
+borra, su `dedupe_key` sigue contando como repetida.
+
+Una tabla creada con una versión anterior no tiene la columna del vencimiento: `createSchema()` se
+la agrega. Si las tablas las crea tu migración, sumá
+`ALTER TABLE campanita_notifications ADD COLUMN expires_at_ms INTEGER` (en Postgres, `BIGINT`) y el
+índice `_exp` de `d1Schema()` o `postgresSchema()`.
+
 ## Las preferencias guardadas
 
 Lo que cambió cada persona va a un almacén de preferencias. El recorrido completo de una pantalla
@@ -532,6 +563,7 @@ app.all('/api/avisos/*', async (c) => (await inbox(c.req.raw)) ?? c.notFound());
 | `GET /unread-count?scope&cap` | el contador, con `capped` para mostrar `99+` |
 | `POST /feed/{id}/read` | marca uno |
 | `POST /feed/read-all` | marca hasta lo que la persona vio (`before`) |
+| `DELETE /feed/{id}` | borra uno |
 | `GET` / `PATCH /preferences?scope` | la matriz de preferencias y su cambio |
 | `GET` / `PUT /quiet-hours` | el horario de no molestar |
 
@@ -557,6 +589,8 @@ El store guarda la primera página y el contador. Mientras alguien lo escucha, p
 cada `pollMs` (una consulta barata) y vuelve a pedir la página sólo cuando el número cambia.
 `markRead` y `markAllRead` son optimistas y vuelven atrás si el servidor falla; `markAllRead`
 marca lo que la persona tiene a la vista, no lo que llegó después.
+El cliente también borra un aviso con `client.deleteItem(id)`. Lo vencido no aparece en la página
+ni en el contador: el servidor lo filtra con su hora.
 
 ```tsx
 import { useInbox } from 'campanita/react';

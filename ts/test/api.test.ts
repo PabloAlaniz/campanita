@@ -77,6 +77,7 @@ it('el catálogo es inmutable y no hereda propiedades', () => {
     title: '{author} comentó',
     body: '{excerpt}',
     audience: 'person',
+    ttlSeconds: null,
   });
   expect(catalog['constructor']).toBeUndefined();
 });

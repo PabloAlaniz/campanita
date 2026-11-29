@@ -726,7 +726,9 @@
                     "list",
                     "count_unread",
                     "mark_read",
-                    "mark_all_read"
+                    "mark_all_read",
+                    "delete",
+                    "purge"
                   ]
                 }
               },
@@ -904,6 +906,54 @@
                       "expect": {
                         "type": "integer",
                         "minimum": 0
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "delete"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "id",
+                      "recipient_id"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "purge"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "now_ms",
+                      "limit"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "oneOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          {
+                            "$ref": "#/definitions/store_error"
+                          }
+                        ]
                       }
                     }
                   }
@@ -2111,6 +2161,12 @@
         },
         "created_at_ms": {
           "type": "integer"
+        },
+        "expires_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "read_at_ms": {
           "type": [

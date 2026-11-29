@@ -103,6 +103,7 @@
      "scope": null,
      "dedupe_key": "login-1",
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],
@@ -146,6 +147,7 @@
      "scope": null,
      "dedupe_key": "login-1",
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],
@@ -183,6 +185,7 @@
      "scope": null,
      "dedupe_key": "login-1",
      "created_at_ms": 3000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],
@@ -229,6 +232,7 @@
      "scope": null,
      "dedupe_key": "login-2",
      "created_at_ms": 4000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],
@@ -272,6 +276,7 @@
      "scope": null,
      "dedupe_key": "login-2",
      "created_at_ms": 4000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],

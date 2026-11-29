@@ -18,7 +18,8 @@ import {
 
 const TYPE_ID = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
 const MAX_TYPE_ID = 128;
-const ENTRY_KEYS = new Set(['category', 'title', 'body', 'audience']);
+const ENTRY_KEYS = new Set(['category', 'title', 'body', 'audience', 'ttl_seconds']);
+const MAX_TTL = 2 ** 31 - 1;
 const OPTIONAL_TEXT = ['action_url', 'scope', 'dedupe_key'] as const;
 const EVENT_KEYS = new Set<string>(['type', 'recipient_id', 'payload', ...OPTIONAL_TEXT]);
 /**
@@ -87,7 +88,19 @@ export function parseCatalog(raw: unknown, policy: Policy): Catalog {
       throw new InvalidCatalogError(`${typeId}: \`audience\` tiene que ser \`person\` o \`group\``);
     }
 
-    types[typeId] = Object.freeze({ category, title: title as string, body: body as string | null, audience });
+    const hasTtl = Object.hasOwn(entry, 'ttl_seconds');
+    const ttl = hasTtl ? entry['ttl_seconds'] : null;
+    if (hasTtl && !(typeof ttl === 'number' && Number.isInteger(ttl) && ttl >= 1 && ttl <= MAX_TTL)) {
+      throw new InvalidCatalogError(`${typeId}: \`ttl_seconds\` tiene que ser un entero de 1 a ${MAX_TTL}`);
+    }
+
+    types[typeId] = Object.freeze({
+      category,
+      title: title as string,
+      body: body as string | null,
+      audience,
+      ttlSeconds: ttl as number | null,
+    });
     parsed.set(typeId, { title: titleParts, body: bodyParts });
   }
 

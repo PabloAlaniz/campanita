@@ -7,7 +7,7 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from ._catalog import Catalog, build_notification
 from ._channels import resolve_channels
@@ -95,13 +95,19 @@ class Notifier:
         draft = build_notification(self._catalog, event)
         copies_to = _check_members(members, group=self._catalog[draft.type].audience == "group")
         at = self._clock() if created_at is None else created_at
-        added = await self._store.add(draft, id=self._new_id() if id is None else id, created_at=at)
+        ttl = self._catalog[draft.type].ttl_seconds
+        expires = None if ttl is None else at + timedelta(seconds=ttl)
+        added = await self._store.add(
+            draft, id=self._new_id() if id is None else id, created_at=at, expires_at=expires
+        )
         if not added.created:
             # El aviso ya existía: no se copia ni se vuelve a entregar.
             # Reintentar una entrega fallida es decisión de quien llama (`deliver`).
             return NotifyResult(added.notification, created=False, copies=(), deliveries={})
         copies = [
-            await self._store.add(replace(draft, recipient_id=recipient_id), id=copy_id, created_at=at)
+            await self._store.add(
+                replace(draft, recipient_id=recipient_id), id=copy_id, created_at=at, expires_at=expires
+            )
             for recipient_id, copy_id in copies_to
         ]
 

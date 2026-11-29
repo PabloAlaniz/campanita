@@ -18,7 +18,8 @@ from ._types import EventRejected, InvalidCatalog, InvalidTemplate, TemplateErro
 
 _TYPE_ID = re.compile(r"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*")
 _MAX_TYPE_ID = 128
-_ENTRY_KEYS = frozenset({"category", "title", "body", "audience"})
+_ENTRY_KEYS = frozenset({"category", "title", "body", "audience", "ttl_seconds"})
+_MAX_TTL = 2**31 - 1
 _AUDIENCES = frozenset({"person", "group"})
 _OPTIONAL_TEXT = ("action_url", "scope", "dedupe_key")
 _EVENT_KEYS = frozenset({"type", "recipient_id", "payload", *_OPTIONAL_TEXT})
@@ -40,6 +41,8 @@ class TypeSpec:
     #: `person` le habla a una persona; `group`, a un grupo: sale una sola vez,
     #: por los canales del grupo, y a los miembros les queda una copia.
     audience: Audience = "person"
+    #: Cuántos segundos vive un aviso de este tipo en la bandeja. `None`: no vence.
+    ttl_seconds: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,9 +135,19 @@ def parse_catalog(raw: object, policy: Policy) -> Catalog:
         if not isinstance(audience, str) or audience not in _AUDIENCES:
             raise InvalidCatalog(f"{type_id}: `audience` tiene que ser `person` o `group`")
 
+        ttl = entry.get("ttl_seconds")
+        if "ttl_seconds" in entry and (
+            isinstance(ttl, bool) or not isinstance(ttl, int) or not 1 <= ttl <= _MAX_TTL
+        ):
+            raise InvalidCatalog(f"{type_id}: `ttl_seconds` tiene que ser un entero de 1 a {_MAX_TTL}")
+
         assert isinstance(title, str) and (body is None or isinstance(body, str))
         types[type_id] = TypeSpec(
-            category=category, title=title, body=body, audience="group" if audience == "group" else "person"
+            category=category,
+            title=title,
+            body=body,
+            audience="group" if audience == "group" else "person",
+            ttl_seconds=ttl,
         )
         parsed[type_id] = (title_parts, body_parts)
 

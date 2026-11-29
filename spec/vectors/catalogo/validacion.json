@@ -503,6 +503,116 @@
     }
    },
    "valid": false
+  },
+  {
+   "note": "con vencimiento",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": 86400
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "vencimiento de un segundo",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": 1
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "vencimiento máximo",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": 2147483647
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "vencimiento cero",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": 0
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "vencimiento negativo",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": -1
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "vencimiento más allá del máximo",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": 2147483648
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "vencimiento con decimales",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": 1.5
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "vencimiento como texto",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": "86400"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "vencimiento booleano",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": true
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "vencimiento nulo",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "ttl_seconds": null
+    }
+   },
+   "valid": false
   }
  ]
 }

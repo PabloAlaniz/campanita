@@ -65,7 +65,7 @@ const NOTIFICATIONS = 'campanita_notifications';
 const PREFERENCES = 'campanita_preferences';
 const QUIET_HOURS = 'campanita_quiet_hours';
 const COLUMNS =
-  'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms';
+  'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms, expires_at_ms';
 
 function checkTable(table: string): string {
   if (!TABLE.test(table)) {
@@ -118,10 +118,14 @@ export function postgresSchema(
   scope         TEXT,
   dedupe_key    TEXT,
   created_at_ms BIGINT NOT NULL,
-  read_at_ms    BIGINT
+  read_at_ms    BIGINT,
+  expires_at_ms BIGINT
 )`,
+    // Para una tabla de una versión anterior, que no tenía la columna.
+    `ALTER TABLE ${n} ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT`,
     `CREATE UNIQUE INDEX IF NOT EXISTS ${n}_dedupe ON ${n} (recipient_id, dedupe_key) WHERE dedupe_key IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS ${n}_feed ON ${n} (recipient_id, created_at_ms DESC, id DESC)`,
+    `CREATE INDEX IF NOT EXISTS ${n}_exp ON ${n} (expires_at_ms, id) WHERE expires_at_ms IS NOT NULL`,
     // "Sin ámbito" y "ámbito de texto vacío" son cosas distintas, y un NULL no
     // entra en una clave primaria: `has_scope` los separa.
     `CREATE TABLE IF NOT EXISTS ${p} (
@@ -162,6 +166,7 @@ interface Row {
   // para devolver `bigint`. `Number` sirve para los tres.
   created_at_ms: string | number | bigint;
   read_at_ms: string | number | bigint | null;
+  expires_at_ms: string | number | bigint | null;
 }
 
 function fromRow(row: Row): Notification {
@@ -178,16 +183,19 @@ function fromRow(row: Row): Notification {
     dedupeKey: row.dedupe_key,
     createdAt: new Date(Number(row.created_at_ms)),
     readAt: row.read_at_ms === null ? null : new Date(Number(row.read_at_ms)),
+    expiresAt: row.expires_at_ms == null ? null : new Date(Number(row.expires_at_ms)),
   };
 }
 
-/** `recipient_id = $n` y, con ámbito, también el filtro de ámbito del spec. */
-function visible(recipientId: string, scope: string | null, params: unknown[]): string {
-  params.push(recipientId);
-  const recipient = `recipient_id = $${params.length}`;
-  if (scope === null) return recipient;
-  params.push(scope);
-  return `${recipient} AND (scope IS NULL OR scope = $${params.length})`;
+/**
+ * `recipient_id = $n` y, con ámbito, también el filtro de ámbito del spec. Con
+ * un instante, deja afuera lo vencido en ese instante.
+ */
+function visible(recipientId: string, scope: string | null, params: unknown[], now?: Date | null): string {
+  let where = `recipient_id = ${param(params, recipientId)}`;
+  if (scope !== null) where += ` AND (scope IS NULL OR scope = ${param(params, scope)})`;
+  if (now != null) where += ` AND (expires_at_ms IS NULL OR expires_at_ms > ${param(params, toMs(now))})`;
+  return where;
 }
 
 /** Agrega un parámetro y devuelve su marcador. */
@@ -208,16 +216,17 @@ export class PostgresStore implements NotificationStore {
 
   /** Crea la tabla y los índices si no existen. */
   async createSchema(): Promise<void> {
-    await runAll(this.#db, postgresSchema({ notifications: this.#table }).slice(0, 3));
+    await runAll(this.#db, postgresSchema({ notifications: this.#table }).slice(0, 5));
   }
 
-  async add(draft: Draft, options: { id: string; createdAt: Date }): Promise<AddResult> {
+  async add(draft: Draft, options: { id: string; createdAt: Date; expiresAt?: Date | null }): Promise<AddResult> {
     const createdAtMs = toMs(options.createdAt);
+    const expiresAtMs = options.expiresAt == null ? null : toMs(options.expiresAt);
     // Una sola sentencia: si el identificador o la clave ya existen, no
     // inserta. Si otro pedido está guardando la misma clave, Postgres espera a
     // que termine, así que la búsqueda de abajo encuentra su aviso.
     const inserted = await this.#db.query(
-      `INSERT INTO ${this.#table} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL) ON CONFLICT DO NOTHING`,
+      `INSERT INTO ${this.#table} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $12) ON CONFLICT DO NOTHING`,
       [
         options.id,
         draft.recipientId,
@@ -230,6 +239,7 @@ export class PostgresStore implements NotificationStore {
         draft.scope,
         draft.dedupeKey,
         createdAtMs,
+        expiresAtMs,
       ],
     );
     if (changed(inserted) > 0) {
@@ -240,6 +250,7 @@ export class PostgresStore implements NotificationStore {
         id: options.id,
         createdAt: new Date(createdAtMs),
         readAt: null,
+        expiresAt: expiresAtMs === null ? null : new Date(expiresAtMs),
       };
       return { notification, created: true };
     }
@@ -258,7 +269,7 @@ export class PostgresStore implements NotificationStore {
   async listFeed(query: FeedQuery): Promise<FeedPage> {
     const limit = checkLimit(query.limit);
     const params: unknown[] = [];
-    let filter = visible(query.recipientId, query.scope ?? null, params);
+    let filter = visible(query.recipientId, query.scope ?? null, params, query.now);
     if (query.unreadOnly) filter += ' AND read_at_ms IS NULL';
     if ((query.category ?? null) !== null) filter += ` AND category = ${param(params, query.category)}`;
     const cursor = query.cursor ?? null;
@@ -282,11 +293,11 @@ export class PostgresStore implements NotificationStore {
 
   async countUnread(
     recipientId: string,
-    options: { scope?: string | null; cap?: number | null } = {},
+    options: { scope?: string | null; cap?: number | null; now?: Date | null } = {},
   ): Promise<number> {
     const cap = checkCap(options.cap);
     const params: unknown[] = [];
-    let inner = `SELECT 1 FROM ${this.#table} WHERE ${visible(recipientId, options.scope ?? null, params)} AND read_at_ms IS NULL`;
+    let inner = `SELECT 1 FROM ${this.#table} WHERE ${visible(recipientId, options.scope ?? null, params, options.now)} AND read_at_ms IS NULL`;
     if (cap !== null) inner += ` LIMIT ${param(params, cap)}`;
     const counted = await this.#db.query(`SELECT COUNT(*) AS total FROM (${inner}) AS unread`, params);
     const row = counted.rows[0] as { total: string | number | bigint } | undefined;
@@ -295,7 +306,8 @@ export class PostgresStore implements NotificationStore {
 
   async markRead(id: string, recipientId: string, readAt: Date): Promise<boolean> {
     const updated = await this.#db.query(
-      `UPDATE ${this.#table} SET read_at_ms = $1 WHERE id = $2 AND recipient_id = $3 AND read_at_ms IS NULL`,
+      `UPDATE ${this.#table} SET read_at_ms = $1 WHERE id = $2 AND recipient_id = $3 AND read_at_ms IS NULL
+AND (expires_at_ms IS NULL OR expires_at_ms > $1)`,
       [toMs(readAt), id, recipientId],
     );
     return changed(updated) > 0;
@@ -306,11 +318,31 @@ export class PostgresStore implements NotificationStore {
     options: { before: Date; readAt: Date; scope?: string | null; category?: string | null },
   ): Promise<number> {
     const params: unknown[] = [toMs(options.readAt)];
-    let filter = visible(recipientId, options.scope ?? null, params);
+    let filter = visible(recipientId, options.scope ?? null, params, options.readAt);
     filter += ` AND read_at_ms IS NULL AND created_at_ms < ${param(params, toMs(options.before))}`;
     if ((options.category ?? null) !== null) filter += ` AND category = ${param(params, options.category)}`;
     const updated = await this.#db.query(`UPDATE ${this.#table} SET read_at_ms = $1 WHERE ${filter}`, params);
     return changed(updated);
+  }
+
+  async delete(id: string, recipientId: string): Promise<boolean> {
+    const deleted = await this.#db.query(`DELETE FROM ${this.#table} WHERE id = $1 AND recipient_id = $2`, [
+      id,
+      recipientId,
+    ]);
+    return changed(deleted) > 0;
+  }
+
+  async purge(options: { now: Date; limit: number }): Promise<number> {
+    const limit = checkLimit(options.limit);
+    // `SKIP LOCKED`: dos procesos que purgan a la vez no se esperan ni borran
+    // dos veces la misma fila.
+    const deleted = await this.#db.query(
+      `DELETE FROM ${this.#table} WHERE id IN (
+SELECT id FROM ${this.#table} WHERE expires_at_ms <= $1 ORDER BY expires_at_ms, id LIMIT $2 FOR UPDATE SKIP LOCKED)`,
+      [toMs(options.now), limit],
+    );
+    return changed(deleted);
   }
 }
 
@@ -326,7 +358,7 @@ export class PostgresPreferenceStore implements PreferenceStore {
 
   /** Crea la tabla si no existe. */
   async createSchema(): Promise<void> {
-    await runAll(this.#db, [postgresSchema({ preferences: this.#table })[3]!]);
+    await runAll(this.#db, [postgresSchema({ preferences: this.#table })[5]!]);
   }
 
   async getOverrides(recipientId: string, options: { scope?: string | null } = {}): Promise<Overrides> {
@@ -400,7 +432,7 @@ export class PostgresQuietHoursStore implements QuietHoursStore {
 
   /** Crea la tabla si no existe. */
   async createSchema(): Promise<void> {
-    await runAll(this.#db, [postgresSchema({ quietHours: this.#table })[4]!]);
+    await runAll(this.#db, [postgresSchema({ quietHours: this.#table })[6]!]);
   }
 
   async getQuietHours(recipientId: string): Promise<QuietHours | null> {

@@ -29,7 +29,9 @@ class NotificationStore(Protocol):
     """Cualquier base. Todas las lecturas piden `recipient_id`: es el único
     alcance de seguridad, y por eso es un parámetro obligatorio."""
 
-    async def add(self, draft: Draft, *, id: str, created_at: datetime) -> AddResult:
+    async def add(
+        self, draft: Draft, *, id: str, created_at: datetime, expires_at: datetime | None = None
+    ) -> AddResult:
         """Guarda el aviso, salvo que su clave ya exista para esa persona.
 
         Revisar la clave y guardar tiene que ser atómico: dos pedidos a la vez
@@ -42,13 +44,20 @@ class NotificationStore(Protocol):
         ...
 
     async def count_unread(
-        self, recipient_id: str, *, scope: str | None = None, cap: int | None = None
+        self,
+        recipient_id: str,
+        *,
+        scope: str | None = None,
+        cap: int | None = None,
+        now: datetime | None = None,
     ) -> int:
-        """Cuántos sin leer. Con `cap`, deja de contar al llegar a ese número."""
+        """Cuántos sin leer. Con `cap`, deja de contar al llegar a ese número.
+        Con `now`, lo vencido en ese instante no cuenta."""
         ...
 
     async def mark_read(self, id: str, recipient_id: str, read_at: datetime) -> bool:
-        """`True` sólo si hubo transición. Marcar dos veces no mueve la hora."""
+        """`True` sólo si hubo transición. Marcar dos veces no mueve la hora.
+        Lo vencido en `read_at` no se marca."""
         ...
 
     async def mark_all_read(
@@ -62,6 +71,16 @@ class NotificationStore(Protocol):
     ) -> int:
         """Marca lo creado antes de `before`, para no tocar lo que llegó después
         de lo que la persona vio. Devuelve cuántos cambió."""
+        ...
+
+    async def delete(self, id: str, recipient_id: str) -> bool:
+        """Borra un aviso de esa persona. `False` si no había."""
+        ...
+
+    async def purge(self, *, now: datetime, limit: int) -> int:
+        """Borra hasta `limit` avisos vencidos en `now`, de cualquier persona,
+        empezando por lo que venció antes. Devuelve cuántos borró. Lanza
+        `StoreError("invalid_limit")`."""
         ...
 
 

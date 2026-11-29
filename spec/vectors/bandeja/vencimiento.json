@@ -1,0 +1,583 @@
+{
+ "spec": "0",
+ "id": "bandeja/vencimiento",
+ "kind": "bandeja",
+ "steps": [
+  {
+   "note": "vence a los 10 segundos",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "expires_at_ms": 11000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 1000,
+     "expires_at_ms": 11000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "no vence",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n2",
+   "at_ms": 2000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n2",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 2000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "vence a los 5 segundos",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": "acme",
+    "dedupe_key": null
+   },
+   "id": "n3",
+   "at_ms": 3000,
+   "expires_at_ms": 8000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n3",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": "acme",
+     "dedupe_key": null,
+     "created_at_ms": 3000,
+     "expires_at_ms": 8000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "otro que no vence, de otra persona",
+   "op": "add",
+   "draft": {
+    "recipient_id": "beto",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "b1",
+   "at_ms": 4000,
+   "expires_at_ms": 5000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "b1",
+     "recipient_id": "beto",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 4000,
+     "expires_at_ms": 5000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "sin `now`, se ve todo",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n3",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": "acme",
+      "dedupe_key": null,
+      "created_at_ms": 3000,
+      "expires_at_ms": 8000,
+      "read_at_ms": null
+     },
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     },
+     {
+      "id": "n1",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 1000,
+      "expires_at_ms": 11000,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "antes de que venza nada",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "now_ms": 7999,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n3",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": "acme",
+      "dedupe_key": null,
+      "created_at_ms": 3000,
+      "expires_at_ms": 8000,
+      "read_at_ms": null
+     },
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     },
+     {
+      "id": "n1",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 1000,
+      "expires_at_ms": 11000,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "vence justo en `expires_at`",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "now_ms": 8000,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     },
+     {
+      "id": "n1",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 1000,
+      "expires_at_ms": 11000,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "después de los dos",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "now_ms": 20000,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "con ámbito, también",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "scope": "acme",
+    "now_ms": 9000,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     },
+     {
+      "id": "n1",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 1000,
+      "expires_at_ms": 11000,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "lo vencido no ocupa lugar en la página",
+   "op": "list",
+   "query": {
+    "limit": 1,
+    "now_ms": 9000,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": {
+     "created_at_ms": 2000,
+     "id": "n2"
+    }
+   }
+  },
+  {
+   "note": "sin `now`, se cuenta todo",
+   "op": "count_unread",
+   "recipient_id": "ana",
+   "scope": null,
+   "cap": null,
+   "expect": 3
+  },
+  {
+   "note": "con `now`, lo vencido no cuenta",
+   "op": "count_unread",
+   "recipient_id": "ana",
+   "scope": null,
+   "cap": null,
+   "now_ms": 9000,
+   "expect": 2
+  },
+  {
+   "note": "con tope y `now`",
+   "op": "count_unread",
+   "recipient_id": "ana",
+   "scope": null,
+   "cap": 1,
+   "now_ms": 20000,
+   "expect": 1
+  },
+  {
+   "note": "leer lo vencido en ese instante no hace nada",
+   "op": "mark_read",
+   "id": "n3",
+   "recipient_id": "ana",
+   "at_ms": 9000,
+   "expect": false
+  },
+  {
+   "note": "leer antes de que venza, sí",
+   "op": "mark_read",
+   "id": "n1",
+   "recipient_id": "ana",
+   "at_ms": 10999,
+   "expect": true
+  },
+  {
+   "note": "marcar todo no toca ni cuenta lo vencido",
+   "op": "mark_all_read",
+   "recipient_id": "ana",
+   "before_ms": 99000,
+   "at_ms": 9000,
+   "scope": null,
+   "category": null,
+   "expect": 1
+  },
+  {
+   "note": "n3 sigue sin leer, pero no se ve",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "unread_only": true,
+    "now_ms": 9000,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "y sin `now` sigue ahí, sin leer",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "unread_only": true,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n3",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": "acme",
+      "dedupe_key": null,
+      "created_at_ms": 3000,
+      "expires_at_ms": 8000,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "la clave de un aviso vencido sigue valiendo",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": "k"
+   },
+   "id": "n4",
+   "at_ms": 30000,
+   "expires_at_ms": 40000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n4",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": "k",
+     "created_at_ms": 30000,
+     "expires_at_ms": 40000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "un repetido de uno vencido no crea otro",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": "k"
+   },
+   "id": "n5",
+   "at_ms": 50000,
+   "expect": {
+    "created": false,
+    "notification": {
+     "id": "n4",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": "k",
+     "created_at_ms": 30000,
+     "expires_at_ms": 40000,
+     "read_at_ms": null
+    }
+   }
+  }
+ ]
+}

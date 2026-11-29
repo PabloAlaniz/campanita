@@ -11,8 +11,8 @@ La versión 0 es un borrador y puede cambiar sin aviso. Cubre siete cosas:
   canales, la matriz efectiva y el cambio de preferencias.
 - **Cómo se arma un aviso**: las plantillas, el catálogo de tipos y el paso de un evento a un
   aviso listo para guardar.
-- **La bandeja**: guardar un aviso sin duplicarlo, listarlo por páginas, contar los no leídos y
-  marcarlos como leídos, sobre cualquier base.
+- **La bandeja**: guardar un aviso sin duplicarlo, listarlo por páginas, contar los no leídos,
+  marcarlos como leídos, y borrarlos o dejarlos vencer, sobre cualquier base.
 - **Las preferencias guardadas**: dónde queda lo que cambió cada persona, sobre cualquier base.
 - **El recorrido completo**: de un evento a un aviso guardado y entregado por los canales que
   corresponden.
@@ -251,11 +251,13 @@ Un catálogo es **válido** contra una política cuando:
 1. Es un objeto. Puede estar vacío.
 2. Cada clave es un **identificador de tipo**: segmentos separados por puntos, cada uno con la
    forma `[a-z][a-z0-9_-]*`, y hasta 128 caracteres en total.
-3. Cada entrada es un objeto que sólo tiene `category`, `title` y, opcionalmente, `body` y
-   `audience`.
+3. Cada entrada es un objeto que sólo tiene `category`, `title` y, opcionalmente, `body`,
+   `audience` y `ttl_seconds`.
 4. `category` es una categoría de la política.
 5. `title` es una plantilla válida y no vacía. `body`, si está, es una plantilla válida.
 6. `audience`, si está, es `person` o `group`.
+7. `ttl_seconds`, si está, es un entero de 1 a 2147483647 (no un booleano ni un número con
+   decimales).
 
 Un port rechaza un catálogo inválido al cargarlo, antes de armar ningún aviso.
 
@@ -276,6 +278,13 @@ miembros. Las preferencias y el horario de no molestar de un grupo son los guard
 
 Un mismo hecho puede interesarle a una persona y a un grupo: son dos tipos, uno de cada
 audiencia, y quien emite elige cuál manda o manda los dos.
+
+### Vencimiento
+
+`ttl_seconds` dice cuánto vive un aviso de ese tipo en la bandeja: el aviso **vence** a los
+`ttl_seconds` segundos de guardado (ver [la bandeja](#la-bandeja)). Un tipo sin `ttl_seconds` no
+vence nunca. El spec no trae una duración por defecto: cuánto dura un aviso lo decide quien
+escribe el catálogo.
 
 ## Armado del aviso
 
@@ -328,26 +337,34 @@ La bandeja es lo que se guarda y se lee de un **almacén**. El spec no dice sobr
 hecho; dice qué tiene que contestar. Un almacén cumple cuando reproduce, paso por paso, las
 secuencias de `vectors/bandeja/`.
 
-Un **aviso guardado** es un aviso armado más tres campos:
+Un **aviso guardado** es un aviso armado más cuatro campos:
 
 - `id`: texto. Lo provee quien llama y el almacén no lo interpreta.
 - `created_at`: la fecha en que se guardó. La provee quien llama al guardar, nunca quien emite
   el evento.
+- `expires_at`: la fecha en que vence, o nulo si no vence. La provee quien llama al guardar.
 - `read_at`: nulo mientras no se leyó. Es lo único que cambia después de creado.
 
 Las fechas tienen resolución de milisegundos. Los vectores las escriben como milisegundos desde
-1970 (`created_at_ms`, `read_at_ms`).
+1970 (`created_at_ms`, `expires_at_ms`, `read_at_ms`).
 
-Dos reglas valen para todas las operaciones:
+Un aviso está **vencido** en un instante `t` cuando tiene `expires_at` y `expires_at <= t`. La
+fecha se guarda con el aviso y no se deriva de nada global: cambiar el catálogo no cambia
+cuándo vence lo que ya está guardado.
+
+Tres reglas valen para todas las operaciones:
 
 - **Todo pide el destinatario.** Un aviso sólo lo ve y lo cambia su `recipient_id`, comparado
   como texto exacto. Con el destinatario equivocado, un aviso se comporta como si no existiera.
 - **El ámbito es un filtro, no un permiso.** Con un ámbito, entran los avisos de ese ámbito y los
   que no tienen ámbito (los avisos de cuenta se ven siempre). Sin ámbito, entran todos.
+- **Lo vencido no se ve.** Las operaciones que reciben un instante tratan un aviso vencido en ese
+  instante como si no existiera. Así lo correcto no depende de cuándo se borra lo vencido.
 
 ### Guardar
 
-`add(aviso, id, created_at)` devuelve el aviso guardado y si se creó.
+`add(aviso, id, created_at, expires_at)` devuelve el aviso guardado y si se creó. `expires_at`
+es nulo o una fecha.
 
 ```text
 si el aviso tiene dedupe_key y ya hay uno con el mismo recipient_id y dedupe_key:
@@ -362,6 +379,8 @@ guardar con read_at nulo y devolverlo, creado = verdadero
 - **El repetido no pisa nada.** Vuelve el aviso original tal como está, también si ya fue leído.
   El `id` y el contenido del repetido se descartan.
 - **Sin clave, nada es un repetido.** Dos avisos idénticos sin clave son dos avisos.
+- **La clave dura lo que dura el aviso.** Un aviso vencido que todavía está guardado sigue
+  contando como repetido; uno borrado ya no, y el mismo evento vuelve a crear un aviso.
 - **Revisar la clave y guardar es una sola operación.** Dos pedidos simultáneos con la misma
   clave dejan un solo aviso. Los vectores no pueden probar la simultaneidad: es responsabilidad
   de cada adaptador.
@@ -378,6 +397,7 @@ guardar con read_at nulo y devolverlo, creado = verdadero
 | `unread_only` | sólo los que tienen `read_at` nulo |
 | `category` | sólo los de esa categoría |
 | `scope` | el filtro de ámbito |
+| `now` | un instante; ausente o nulo, no se filtra lo vencido |
 
 - **El orden es del más nuevo al más viejo**: por `created_at` descendente y, a igual fecha, por
   `id` descendente comparado por punto de código Unicode. En UTF-8 eso es el orden de los bytes.
@@ -393,7 +413,8 @@ guardar con read_at nulo y devolverlo, creado = verdadero
 
 ### Contar los no leídos
 
-`count_unread(recipient_id, scope, cap)` devuelve cuántos avisos visibles tienen `read_at` nulo.
+`count_unread(recipient_id, scope, cap, now)` devuelve cuántos avisos visibles tienen `read_at`
+nulo. Con `now`, lo vencido en ese instante no cuenta.
 
 - Con `cap`, el resultado es el menor entre la cuenta y `cap`. Sirve a una interfaz que muestra
   "99+": no necesita el total exacto, y el almacén puede dejar de contar ahí.
@@ -404,7 +425,8 @@ guardar con read_at nulo y devolverlo, creado = verdadero
 `mark_read(id, recipient_id, read_at)` devuelve verdadero sólo si el aviso pasó de no leído a
 leído.
 
-- Si el aviso no existe, es de otra persona o ya estaba leído, devuelve falso y no cambia nada.
+- Si el aviso no existe, es de otra persona, ya estaba leído o está vencido en `read_at`, devuelve
+  falso y no cambia nada.
 - **La hora de lectura es la primera.** Marcar de nuevo no la mueve.
 
 `mark_all_read(recipient_id, before, read_at, scope, category)` marca los avisos visibles, no
@@ -413,6 +435,23 @@ leídos, con `created_at` **estrictamente anterior** a `before`, y devuelve cuá
 - `before` es hasta dónde vio la persona. El corte estricto evita marcar como leído un aviso que
   llegó en el mismo instante y que la persona no llegó a ver.
 - Los que ya estaban leídos conservan su hora.
+- `read_at` es también el instante para lo vencido: lo vencido en `read_at` no se marca ni se
+  cuenta.
+
+### Borrar
+
+`delete(id, recipient_id)` borra un aviso y devuelve verdadero si había uno con ese `id` para esa
+persona. Si no existe o es de otra persona, devuelve falso y no cambia nada.
+
+`purge(now, limit)` borra hasta `limit` avisos vencidos en `now`, de cualquier persona, y
+devuelve cuántos borró.
+
+- **Borra primero lo que venció antes**: por `expires_at` ascendente y, a igual fecha, por `id`
+  ascendente comparado por punto de código. Así quien purga por tandas avanza siempre.
+- `limit` es obligatorio y tiene que ser un entero mayor que cero; si no, se rechaza con
+  `invalid_limit`. El tamaño de la tanda lo decide quien integra.
+- Cuándo y cada cuánto se purga también: campanita no trae un reloj ni un proceso propio.
+- Una copia de un aviso de grupo es un aviso más: se borra y vence por su cuenta.
 
 ## Las preferencias guardadas
 
@@ -462,12 +501,13 @@ vacía.
 ```text
 1. aviso = build_notification(catálogo, evento)        si se rechaza, termina: no se guardó nada
 2. revisar los miembros                                si se rechaza, termina: no se guardó nada
-3. guardado = almacén.add(aviso, id, created_at)       si se rechaza, termina
+3. expires_at = created_at + ttl_seconds del tipo, o nulo si el tipo no vence
+   guardado = almacén.add(aviso, id, created_at, expires_at)   si se rechaza, termina
 4. si no se creó (la clave ya existía):
        devolver el aviso que había, sin copias ni entregas
 5. para cada miembro, en el orden en que vienen:
        copia = el aviso, con el recipient_id del miembro
-       almacén.add(copia, id del miembro, created_at)  si se rechaza, termina
+       almacén.add(copia, id del miembro, created_at, expires_at)   si se rechaza, termina
 6. overrides = preferencias.get_overrides(recipient_id, ámbito del aviso)
 7. canales = resolve_channels(política, categoría, overrides, configurados ∩ disponibles)
 8. en_silencio = el destinatario está ahora en su horario de no molestar
@@ -486,7 +526,7 @@ Los miembros se rechazan con `invalid_field` y `members` de detalle cuando:
 Reglas de las copias:
 
 - **Una copia es un aviso más en la bandeja del miembro**: mismo tipo, categoría, textos,
-  `action_url`, payload, ámbito y `dedupe_key`, y la misma fecha. Se lista, se cuenta y se marca
+  `action_url`, payload, ámbito y `dedupe_key`, y las mismas fechas. Se lista, se cuenta y se marca
   como leída como cualquier otro.
 - **Una copia no se entrega.** El aviso ya salió por los canales del grupo; mandarlo además a
   cada miembro es lo que la audiencia `group` evita. Por eso no se miran las preferencias ni el
@@ -625,6 +665,7 @@ El adaptador no autentica. Quien integra le pasa `resolve_recipient(pedido)`, qu
 | `GET /unread-count` | `count_unread` | `{"count": entero, "capped": booleano}` |
 | `POST /feed/{id}/read` | `mark_read` | `{"changed": booleano}` |
 | `POST /feed/read-all` | `mark_all_read` | `{"changed": entero}` |
+| `DELETE /feed/{id}` | `delete` | `{"deleted": booleano}` |
 | `GET /preferences` | `get_overrides` + `effective_matrix` | `{"categories": matriz}` |
 | `PATCH /preferences` | `validate_patch` + `save_changes` | `{"categories": matriz}` |
 | `GET /quiet-hours` | `get_quiet_hours` | `{"quiet_hours": horario o null}` |
@@ -656,7 +697,7 @@ y cambia en cualquier momento.
   "id": "n1", "type": "comments.new", "category": "activity",
   "title": "Ana comentó en Presupuesto", "body": null, "action_url": "/docs/7",
   "payload": {"author": "Ana"}, "scope": "acme",
-  "created_at": "2026-11-20T13:05:00.000Z", "read_at": null
+  "created_at": "2026-11-20T13:05:00.000Z", "expires_at": null, "read_at": null
 }
 ```
 
@@ -665,6 +706,8 @@ y cambia en cualquier momento.
   con tres decimales y `Z`. Es el formato de `toISOString()` de JavaScript.
 
 ### `GET /feed`
+
+Lista con la hora del servidor como `now`: lo vencido no aparece.
 
 | Parámetro | Valor | Por omisión |
 |---|---|---|
@@ -692,7 +735,8 @@ y cambia en cualquier momento.
 | `cap` | entero de 1 a 1000 | 99 |
 | `scope` | un ámbito | sin ámbito |
 
-- Cuenta con `count_unread(recipient_id, scope, cap + 1)`. `count` es el menor entre esa cuenta y
+- Cuenta con `count_unread(recipient_id, scope, cap + 1, now)`, con la hora del servidor como
+  `now`. `count` es el menor entre esa cuenta y
   `cap`, y `capped` es verdadero si la cuenta pasó de `cap`: la interfaz muestra `99+` sólo
   cuando hay más de 99, no cuando hay exactamente 99.
 - Un `cap` fuera de esa forma da `400` con `invalid_cap`.
@@ -710,6 +754,13 @@ y cambia en cualquier momento.
   y ese aviso también se vio. Marca con la hora del servidor.
 - Un cuerpo que no es JSON, que no es un objeto, que tiene otras claves o valores de otro tipo, o
   un `before` sin el formato, da `400` con `invalid_body`.
+
+### `DELETE /feed/{id}`
+
+- `{id}` se lee igual que en `POST /feed/{id}/read`. `deleted` es lo que devuelve `delete`: falso
+  si el aviso no existe o es de otra persona, por la misma razón que `changed`.
+- No hay una ruta para purgar: purgar es de toda la instalación y no de una persona, así que lo
+  corre quien integra, del lado del servidor.
 
 ### `GET /preferences` y `PATCH /preferences`
 
@@ -819,7 +870,9 @@ Los vectores de `bandeja`, `preferencias-guardadas`, `silencio-guardado`, `recor
 que se corre en orden sobre un almacén vacío. Cada paso tiene `op`, sus argumentos y `expect`,
 que es lo que la operación devuelve, o `{"error": motivo}` cuando la rechaza.
 
-- En `bandeja`, `op` es `add`, `list`, `count_unread`, `mark_read` o `mark_all_read`.
+- En `bandeja`, `op` es `add`, `list`, `count_unread`, `mark_read`, `mark_all_read`, `delete` o
+  `purge`. `add` puede traer `expires_at_ms` (sin la clave, nulo); la consulta de `list` y el
+  paso `count_unread`, `now_ms` (sin la clave, nulo); `purge` trae `now_ms` y `limit`.
 - En `preferencias-guardadas`, `op` es `save` (devuelve nulo; un cambio con `enabled: null` borra
   la celda) o `get`.
 - En `silencio-guardado`, `op` es `set` (devuelve nulo) o `get` (devuelve el horario o nulo).

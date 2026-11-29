@@ -93,9 +93,12 @@ export class Notifier {
     const draft = buildNotification(catalog, event);
     const members = checkMembers(options.members, catalog[draft.type]!.audience === 'group');
     const createdAt = options.createdAt ?? (this.#options.clock ?? (() => new Date()))();
+    const ttl = catalog[draft.type]!.ttlSeconds;
+    const expiresAt = ttl === null ? null : new Date(createdAt.getTime() + ttl * 1000);
     const added = await store.add(draft, {
       id: options.id ?? (this.#options.newId ?? (() => crypto.randomUUID()))(),
       createdAt,
+      expiresAt,
     });
     // El aviso ya existía: no se copia ni se vuelve a entregar. Reintentar una
     // entrega fallida es decisión de quien llama (con `deliver`).
@@ -106,7 +109,7 @@ export class Notifier {
     // sale una sola vez, por los canales del grupo.
     const copies: AddResult[] = [];
     for (const member of members) {
-      copies.push(await store.add({ ...draft, recipientId: member.recipient_id }, { id: member.id, createdAt }));
+      copies.push(await store.add({ ...draft, recipientId: member.recipient_id }, { id: member.id, createdAt, expiresAt }));
     }
 
     const deliveries = await this.#deliver(added.notification, added.notification.createdAt);

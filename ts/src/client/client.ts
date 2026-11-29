@@ -59,6 +59,8 @@ export interface InboxClient {
   feed(options?: FeedOptions): Promise<FeedResponse>;
   unreadCount(options?: ScopeOptions & { readonly cap?: number }): Promise<UnreadCountResponse>;
   markRead(id: string, options?: { readonly signal?: AbortSignal }): Promise<boolean>;
+  /** Borra un aviso de la bandeja. `false` si no había. */
+  deleteItem(id: string, options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   /** `before`: el `created_at` del aviso más nuevo que la persona vio, más un milisegundo. */
   markAllRead(options: {
     readonly before: string;
@@ -129,6 +131,8 @@ export function createInboxClient(options: InboxClientOptions): InboxClient {
       (
         await call<{ changed: boolean }>('POST', `/feed/${encodeURIComponent(id)}/read`, {}, undefined, o.signal)
       ).changed,
+    deleteItem: async (id, o = {}) =>
+      (await call<{ deleted: boolean }>('DELETE', `/feed/${segment(id)}`, {}, undefined, o.signal)).deleted,
     markAllRead: async (o) => {
       const body: Record<string, string | null> = { before: o.before };
       if (o.scope !== undefined) body['scope'] = o.scope;
@@ -142,4 +146,12 @@ export function createInboxClient(options: InboxClientOptions): InboxClient {
     setQuietHours: async (quietHours, o = {}) =>
       (await call<QuietHoursResponse>('PUT', '/quiet-hours', {}, quietHours, o.signal)).quiet_hours!,
   };
+}
+
+/**
+ * El id como segmento de `/feed/{id}`. `read-all` sin codificar es la ruta de
+ * marcar todo, así que se codifica el guion: el adaptador lo decodifica igual.
+ */
+function segment(id: string): string {
+  return id === 'read-all' ? 'read%2Dall' : encodeURIComponent(id);
 }

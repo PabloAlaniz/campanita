@@ -17,6 +17,8 @@ export interface InboxItem {
   readonly payload: Readonly<Record<string, unknown>>;
   readonly scope: string | null;
   readonly created_at: string;
+  /** Cuándo vence; `null` si no vence. */
+  readonly expires_at: string | null;
   readonly read_at: string | null;
 }
 
@@ -101,6 +103,7 @@ export function itemToWire(n: Notification): InboxItem {
     payload: n.payload,
     scope: n.scope,
     created_at: toIso(n.createdAt),
+    expires_at: n.expiresAt == null ? null : toIso(n.expiresAt),
     read_at: n.readAt === null ? null : toIso(n.readAt),
   };
 }
