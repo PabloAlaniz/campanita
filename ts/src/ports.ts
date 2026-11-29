@@ -48,6 +48,8 @@ export interface NotificationStore {
     recipientId: string,
     options: { before: Date; readAt: Date; scope?: string | null; category?: string | null },
   ): Promise<number>;
+  /** El aviso con ese `id`, si es de esa persona. No mira el vencimiento. */
+  get(id: string, recipientId: string): Promise<Notification | null>;
   /** Borra un aviso de esa persona. `false` si no había. */
   delete(id: string, recipientId: string): Promise<boolean>;
   /**
@@ -120,4 +122,35 @@ export interface DeliveryChannel {
   /** El identificador del canal en la política. */
   readonly id: string;
   send(notification: Notification): Promise<DeliveryResult>;
+}
+
+/** Qué pasó con la entrega de un aviso por un canal. Hay una por par. */
+export interface DeliveryEntry {
+  readonly notificationId: string;
+  readonly recipientId: string;
+  readonly channel: string;
+  /** El último resultado. Sólo `failed` se reintenta. */
+  readonly outcome: DeliveryOutcome;
+  /** Cuántas veces se llamó al canal. */
+  readonly attempts: number;
+  readonly lastAttemptAt: Date;
+  /** Cuándo toca reintentar. `null`: no hay reintento. */
+  readonly nextAttemptAt: Date | null;
+  readonly providerMessageId: string | null;
+  readonly error: string | null;
+}
+
+/** El registro de entregas, sobre cualquier base. Su comportamiento es el de `spec/vectors/registro/`. */
+export interface DeliveryLogStore {
+  /** Guarda la entrada y reemplaza la del mismo aviso y canal. Libera su reclamo. */
+  save(entry: DeliveryEntry): Promise<void>;
+  /** Las entradas de un aviso, por canal. */
+  list(notificationId: string): Promise<DeliveryEntry[]>;
+  /**
+   * Reclama hasta `limit` entradas que tocan en `now` y las devuelve: las
+   * `failed` con `nextAttemptAt` no posterior a `now` y sin un reclamo vigente.
+   * Quedan reclamadas hasta `claimUntil`. Reclamar es atómico: dos procesos a
+   * la vez no reciben la misma. Rechaza con `StoreError('invalid_limit')`.
+   */
+  due(options: { now: Date; limit: number; claimUntil: Date }): Promise<DeliveryEntry[]>;
 }

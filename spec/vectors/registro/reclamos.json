@@ -1,0 +1,295 @@
+{
+ "spec": "0",
+ "id": "registro/reclamos",
+ "kind": "registro",
+ "steps": [
+  {
+   "note": "falló, toca a los 5 segundos",
+   "op": "save",
+   "entry": {
+    "notification_id": "n1",
+    "recipient_id": "ana",
+    "channel": "email",
+    "outcome": "failed",
+    "attempts": 1,
+    "last_attempt_at_ms": 1000,
+    "next_attempt_at_ms": 5000,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "falló, toca a los 3 segundos",
+   "op": "save",
+   "entry": {
+    "notification_id": "n2",
+    "recipient_id": "ana",
+    "channel": "email",
+    "outcome": "failed",
+    "attempts": 1,
+    "last_attempt_at_ms": 1000,
+    "next_attempt_at_ms": 3000,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "falló, sin reintento",
+   "op": "save",
+   "entry": {
+    "notification_id": "n3",
+    "recipient_id": "ana",
+    "channel": "email",
+    "outcome": "failed",
+    "attempts": 1,
+    "last_attempt_at_ms": 1000,
+    "next_attempt_at_ms": null,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "salió: no toca nunca",
+   "op": "save",
+   "entry": {
+    "notification_id": "n4",
+    "recipient_id": "ana",
+    "channel": "email",
+    "outcome": "sent",
+    "attempts": 1,
+    "last_attempt_at_ms": 1000,
+    "next_attempt_at_ms": 1000,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "silenciado: tampoco",
+   "op": "save",
+   "entry": {
+    "notification_id": "n5",
+    "recipient_id": "ana",
+    "channel": "email",
+    "outcome": "silenced",
+    "attempts": 0,
+    "last_attempt_at_ms": 1000,
+    "next_attempt_at_ms": 1000,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "otro canal de n1, a la misma hora",
+   "op": "save",
+   "entry": {
+    "notification_id": "n1",
+    "recipient_id": "ana",
+    "channel": "push",
+    "outcome": "failed",
+    "attempts": 1,
+    "last_attempt_at_ms": 1000,
+    "next_attempt_at_ms": 5000,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "el límite tiene que ser mayor que cero",
+   "op": "due",
+   "now_ms": 9000,
+   "limit": 0,
+   "claim_until_ms": 10000,
+   "expect": {
+    "error": "invalid_limit"
+   }
+  },
+  {
+   "note": "el límite no puede ser nulo",
+   "op": "due",
+   "now_ms": 9000,
+   "limit": null,
+   "claim_until_ms": 10000,
+   "expect": {
+    "error": "invalid_limit"
+   }
+  },
+  {
+   "note": "antes de que toque nada",
+   "op": "due",
+   "now_ms": 2999,
+   "limit": 10,
+   "claim_until_ms": 4000,
+   "expect": []
+  },
+  {
+   "note": "toca justo en next_attempt_at",
+   "op": "due",
+   "now_ms": 3000,
+   "limit": 10,
+   "claim_until_ms": 4000,
+   "expect": [
+    {
+     "notification_id": "n2",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": 3000,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  },
+  {
+   "note": "lo reclamado no se vuelve a dar mientras dure el reclamo",
+   "op": "due",
+   "now_ms": 3500,
+   "limit": 10,
+   "claim_until_ms": 4500,
+   "expect": []
+  },
+  {
+   "note": "vencido el reclamo, vuelve a tocar",
+   "op": "due",
+   "now_ms": 4000,
+   "limit": 10,
+   "claim_until_ms": 4500,
+   "expect": [
+    {
+     "notification_id": "n2",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": 3000,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  },
+  {
+   "note": "primero lo que tocaba antes, después aviso y canal",
+   "op": "due",
+   "now_ms": 9000,
+   "limit": 2,
+   "claim_until_ms": 20000,
+   "expect": [
+    {
+     "notification_id": "n2",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": 3000,
+     "provider_message_id": null,
+     "error": null
+    },
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": 5000,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  },
+  {
+   "note": "la tanda siguiente",
+   "op": "due",
+   "now_ms": 9000,
+   "limit": 2,
+   "claim_until_ms": 20000,
+   "expect": [
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "push",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": 5000,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  },
+  {
+   "note": "guardar libera el reclamo",
+   "op": "save",
+   "entry": {
+    "notification_id": "n1",
+    "recipient_id": "ana",
+    "channel": "email",
+    "outcome": "failed",
+    "attempts": 2,
+    "last_attempt_at_ms": 9000,
+    "next_attempt_at_ms": 9500,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "y vuelve a tocar con su nueva hora",
+   "op": "due",
+   "now_ms": 9500,
+   "limit": 10,
+   "claim_until_ms": 20000,
+   "expect": [
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 2,
+     "last_attempt_at_ms": 9000,
+     "next_attempt_at_ms": 9500,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  },
+  {
+   "note": "el reclamo no es parte de la entrada",
+   "op": "list",
+   "notification_id": "n1",
+   "expect": [
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 2,
+     "last_attempt_at_ms": 9000,
+     "next_attempt_at_ms": 9500,
+     "provider_message_id": null,
+     "error": null
+    },
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "push",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": 5000,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  }
+ ]
+}

@@ -15,13 +15,10 @@ La versión 0 es un borrador y puede cambiar sin aviso. Cubre siete cosas:
   marcarlos como leídos, y borrarlos o dejarlos vencer, sobre cualquier base.
 - **Las preferencias guardadas**: dónde queda lo que cambió cada persona, sobre cualquier base.
 - **El recorrido completo**: de un evento a un aviso guardado y entregado por los canales que
-  corresponden.
+  corresponden, con el registro de cada entrega y sus reintentos.
 - **El email**: qué mensaje sale de un aviso y qué direcciones se aceptan.
 - **La bandeja por HTTP**: el contrato con el que una interfaz lee la bandeja y cambia las
   preferencias y el horario de una persona.
-
-Los reintentos de una entrega y su registro todavía no están especificados (ver
-`docs/hoja-de-ruta.md`).
 
 El spec no nombra categorías, canales ni tipos propios. Los que aparecen en los ejemplos y en los
 vectores son datos de prueba.
@@ -438,6 +435,11 @@ leídos, con `created_at` **estrictamente anterior** a `before`, y devuelve cuá
 - `read_at` es también el instante para lo vencido: lo vencido en `read_at` no se marca ni se
   cuenta.
 
+### Leer uno
+
+`get(id, recipient_id)` devuelve el aviso con ese `id` si es de esa persona, o nulo. No mira el
+vencimiento: lo devuelve aunque esté vencido, y quien lo pide decide qué hacer con eso.
+
 ### Borrar
 
 `delete(id, recipient_id)` borra un aviso y devuelve verdadero si había uno con ese `id` para esa
@@ -539,8 +541,8 @@ Reglas de las copias:
 
 - **Primero se guarda, después se entrega.** La bandeja es la fuente de verdad: una entrega que
   falla nunca deshace el aviso ni sus copias.
-- **Un repetido no se vuelve a entregar**, ni siquiera si la primera entrega falló. Reintentar es
-  decisión de quien llama.
+- **Un repetido no se vuelve a entregar**, ni siquiera si la primera entrega falló. Los reintentos
+  van por el [registro de entregas](#el-registro-de-entregas).
 - **Las preferencias que valen son las del ámbito del aviso.** Un aviso sin ámbito usa lo
   guardado sin ámbito.
 - **Los canales disponibles son los configurados**, y si la instalación tiene función de
@@ -549,14 +551,27 @@ Reglas de las copias:
   encendido. Un canal que la función devuelve pero la instalación no tiene no cuenta.
 - **Cada canal se intenta por separado.** Que uno falle no impide intentar los demás.
 
+### Entrega diferida
+
+Una instalación puede tener una función de **despacho**, `dispatch(aviso)`. Con ella, el recorrido
+guarda el aviso y sus copias (pasos 1 a 5) y, en lugar de entregarlo, llama a `dispatch` con el
+aviso guardado y devuelve sin entregas, con `dispatched` verdadero. La entrega la hace después quien integra, con `deliver`,
+desde su cola o su proceso.
+
+- `dispatch` se llama **después** de guardar, y sólo si el aviso se creó: un repetido no se
+  despacha.
+- Si `dispatch` lanza un error, el recorrido termina con ese error. El aviso ya quedó guardado.
+- El spec no trae una cola: qué hace `dispatch` (encolar el `id`, publicar un mensaje) es de quien
+  integra.
+
 ### Entregar un aviso guardado
 
 `deliver(aviso)` hace sólo la entrega: los pasos 6 a 9 del recorrido, sobre un aviso que ya está
-en el almacén. Sirve cuando el aviso lo guardó otro (un trigger de la base, otro servicio) y para
-reintentar una entrega que falló.
+en el almacén. Sirve cuando el aviso lo guardó otro (un trigger de la base, otro servicio), para
+la entrega diferida y para reintentar una entrega a mano.
 
-- **No guarda nada ni mira la `dedupe_key`.** Cada llamada intenta los canales otra vez: llevar la
-  cuenta de lo entregado es decisión de quien llama.
+- **No guarda el aviso ni mira la `dedupe_key`.** Cada llamada intenta los canales otra vez. Si la
+  instalación tiene registro de entregas, cada intento se anota ahí.
 - **Valen las preferencias, la disponibilidad y el horario de ahora**, no los del momento en que se
   guardó el aviso. El horario de no molestar se mira en el instante de la llamada.
 - **No hace copias.** Se entrega al `recipient_id` del aviso, sea una persona o un grupo.
@@ -588,6 +603,94 @@ canal puede tener un destino distinto para cada ámbito de una misma persona o g
 Los canales configurados son **válidos** cuando cada identificador cumple la forma de
 identificador, ninguno es `inapp` y ninguno se repite. Puede no haber ninguno: entonces los
 avisos se guardan y no se entregan.
+
+## El registro de entregas
+
+Una instalación puede tener un **registro de entregas**: un almacén donde queda, para cada aviso y
+cada canal, qué pasó con su entrega. Con el registro y una **secuencia de esperas**, las entregas
+que fallaron se reintentan. Sin registro no se anota nada, y sin secuencia de esperas no se
+reintenta: las dos cosas las configura quien integra.
+
+### Una entrada
+
+Hay como mucho una entrada por par (aviso, canal):
+
+| Campo | Qué es |
+|---|---|
+| `notification_id`, `recipient_id`, `channel` | de qué entrega se trata |
+| `outcome` | el último resultado: `sent`, `expired`, `failed`, `skipped` o `silenced` |
+| `attempts` | cuántas veces se intentó la entrega |
+| `last_attempt_at` | cuándo se anotó el último resultado |
+| `next_attempt_at` | cuándo toca reintentar, o nulo si no hay reintento |
+| `provider_message_id`, `error` | lo que contestó el canal, o nulo |
+
+- **Sólo `failed` se reintenta.** `sent`, `expired` y `skipped` son finales: reintentarlos no
+  cambia nada. `silenced` tampoco se reintenta acá.
+- **Un intento es una llamada al canal.** Un canal que no se llamó (silenciado, o que ya no
+  corresponde) no suma intentos.
+- `error` es para una persona y cada port lo redacta: los vectores del recorrido no lo comparan.
+
+### El almacén del registro
+
+Como la bandeja, el registro es un puerto: un almacén cumple cuando reproduce las secuencias de
+`vectors/registro/`.
+
+- `save(entrada)` guarda la entrada, y reemplaza la que hubiera para el mismo aviso y canal.
+- `list(notification_id)` devuelve las entradas de ese aviso, por `channel` en orden de punto de
+  código.
+- `due(now, limit, claim_until)` **reclama** las entradas que tocan: con `outcome` `failed`,
+  `next_attempt_at` no nulo y no posterior a `now`, y sin un reclamo vigente en `now`. Las marca
+  como reclamadas hasta `claim_until` y las devuelve, como mucho `limit`, por `next_attempt_at`
+  ascendente, después `notification_id` y después `channel`, por punto de código.
+
+Reglas:
+
+- **Reclamar es una sola operación.** Dos procesos que piden lo que toca a la vez no reciben la
+  misma entrada. Los vectores no pueden probar la simultaneidad: es responsabilidad de cada
+  adaptador.
+- **Un reclamo vence.** Si el proceso que reclamó se cae, la entrada vuelve a tocar después de
+  `claim_until`. Un reclamo vigente es uno con `claim_until` posterior a `now`.
+- **Guardar libera el reclamo.** El reclamo no es parte de la entrada: `list` no lo muestra.
+- `limit` tiene que ser un entero mayor que cero; si no, se rechaza con `invalid_limit`.
+
+### Anotar y reintentar
+
+Con registro, cada entrega del recorrido o de `deliver` se anota:
+
+```text
+para cada canal entregado, en el instante t de la entrega:
+    antes = la entrada que había para (aviso, canal), o ninguna
+    intentos = antes.attempts, o 0
+    si el canal se intentó: intentos = intentos + 1
+    siguiente = t + esperas[intentos - 1]    si el resultado es failed y hay esa espera
+                nulo                          si no
+    guardar (aviso, canal, resultado, intentos, t, siguiente)
+```
+
+`esperas` es la secuencia de esperas en milisegundos, enteros mayores que cero, que da quien
+integra. Con tres esperas, una entrega se intenta como mucho cuatro veces. El spec no trae una
+secuencia por defecto.
+
+`retry_due(now, limit, lease)` reintenta lo que toca:
+
+```text
+para cada entrada de registro.due(now, limit, now + lease), en orden:
+    aviso = almacén.get(entrada.notification_id, entrada.recipient_id)
+    si no hay aviso, o está vencido en now:   anotar skipped, sin intentar
+    si no: entregar el aviso sólo por entrada.channel, con las reglas de ahora
+           (preferencias, disponibilidad y no molestar, como deliver)
+           si el canal ya no corresponde:     anotar skipped, sin intentar
+    devolver (notification_id, channel, resultado)
+```
+
+- `lease` es cuánto dura el reclamo, en milisegundos: lo da quien llama, porque depende de cuánto
+  tarda su canal más lento.
+- Quién llama a `retry_due` y cada cuánto es de quien integra: campanita no trae un reloj ni un
+  proceso propio.
+- Un reintento silenciado se anota `silenced` y no vuelve a tocar. Entregar después lo
+  silenciado está en la hoja de ruta.
+- `t`, en el recorrido, es el `created_at` del aviso; en `deliver`, la hora de la llamada; en
+  `retry_due`, `now`.
 
 ## No molestar
 
@@ -861,21 +964,25 @@ casos.
 | `email-mensaje` | el mensaje por omisión | `notification`, `expect` |
 | `email-direcciones` | validez de una dirección | `address`, `valid` |
 | `http` | la bandeja por HTTP | secuencia de pasos (ver abajo) |
+| `registro` | el registro de entregas sobre un almacén | secuencia de pasos (ver abajo) |
 
 Los vectores de `canales`, `matriz`, `preferencias` y `catalogo` llevan la `policy` una vez por
 archivo; los de `aviso` llevan además el `catalog`.
 
-Los vectores de `bandeja`, `preferencias-guardadas`, `silencio-guardado`, `recorrido` y `http` no tienen
-`cases` sino `steps`: una secuencia
+Los vectores de `bandeja`, `preferencias-guardadas`, `silencio-guardado`, `registro`, `recorrido` y
+`http` no tienen `cases` sino `steps`: una secuencia
 que se corre en orden sobre un almacén vacío. Cada paso tiene `op`, sus argumentos y `expect`,
 que es lo que la operación devuelve, o `{"error": motivo}` cuando la rechaza.
 
-- En `bandeja`, `op` es `add`, `list`, `count_unread`, `mark_read`, `mark_all_read`, `delete` o
-  `purge`. `add` puede traer `expires_at_ms` (sin la clave, nulo); la consulta de `list` y el
+- En `bandeja`, `op` es `add`, `list`, `count_unread`, `mark_read`, `mark_all_read`, `get`,
+  `delete` o `purge`. `add` puede traer `expires_at_ms` (sin la clave, nulo); la consulta de `list` y el
   paso `count_unread`, `now_ms` (sin la clave, nulo); `purge` trae `now_ms` y `limit`.
 - En `preferencias-guardadas`, `op` es `save` (devuelve nulo; un cambio con `enabled: null` borra
   la celda) o `get`.
 - En `silencio-guardado`, `op` es `set` (devuelve nulo) o `get` (devuelve el horario o nulo).
+- En `registro`, `op` es `save` (con `entry`, devuelve nulo), `list` (con `notification_id`) o
+  `due` (con `now_ms`, `limit` y `claim_until_ms`). Las fechas de una entrada van en
+  milisegundos: `last_attempt_at_ms` y `next_attempt_at_ms`.
 - En `recorrido`, el vector trae la `policy`, el `catalog` y los `channels` configurados, y `op` es
   `notify` o `save` (guardar preferencias). Cada `notify` lleva `outcomes`: qué contesta cada
   canal en ese paso (por omisión, `sent`). Además de los cuatro resultados, `throws` hace que el
@@ -891,6 +998,12 @@ que es lo que la operación devuelve, o `{"error": motivo}` cuando la rechaza.
   (sin la clave, la instalación no tiene función). `op` también puede ser `deliver`: entrega otra
   vez el aviso guardado con ese `id` (uno que devolvió un `notify` anterior), con sus `outcomes`
   y, opcionales, `local_minute` y `available`; su `expect` tiene sólo `attempted` y `deliveries`.
+  Un vector de recorrido puede traer `retry_delays_ms` (y entonces la instalación tiene registro
+  de entregas con esas esperas) y `dispatch: true` (tiene función de despacho, que anota lo que
+  recibe). Con registro, `op` también puede ser `retry`, con `now_ms`, `limit`, `lease_ms` y
+  `outcomes`, cuyo `expect` es la lista de `(notification_id, channel, outcome)` y `attempted`; y
+  `log`, con `id`, cuyo `expect` son las entradas del aviso sin `provider_message_id` ni `error`.
+  Con despacho, el `expect` de cada `notify` trae además `dispatched`: si se llamó a `dispatch`.
 - En `http`, el vector trae la `policy` y los canales disponibles (`available`), y el adaptador
   arranca con un almacén de avisos, uno de preferencias y uno de horarios, vacíos. `op` es `add`
   (guarda un aviso directo en el almacén, como en `bandeja`) o `request`: un pedido con `as` (lo

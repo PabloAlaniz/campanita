@@ -283,7 +283,7 @@ Un canal que no está disponible no se intenta, aunque la política lo tenga blo
 ### Entregar un aviso ya guardado
 
 Cuando el aviso lo guardó otro, por ejemplo un trigger de la base, o cuando hay que reintentar una
-entrega que falló, `deliver` hace sólo la entrega, sin guardar nada:
+entrega a mano, `deliver` hace sólo la entrega, sin guardar nada:
 
 ```python
 deliveries = await notifier.deliver(aviso)  # {'email': DeliveryResult(outcome='sent', ...)}
@@ -291,6 +291,48 @@ deliveries = await notifier.deliver(aviso)  # {'email': DeliveryResult(outcome='
 
 Usa las preferencias, la disponibilidad y el horario de no molestar del momento de la llamada.
 No mira la `dedupe_key`: cada llamada intenta los canales otra vez.
+
+### Registro de entregas y reintentos
+
+Con un registro de entregas, queda anotado qué pasó con cada aviso en cada canal. Con una
+secuencia de esperas, lo que falló se reintenta. Las dos cosas son opcionales, y la secuencia la
+elegís vos: campanita no trae una.
+
+```python
+from campanita.stores import SqliteDeliveryLog  # o MemoryDeliveryLog, PostgresDeliveryLog
+
+log = SqliteDeliveryLog(conexion)
+log.create_schema()
+notifier = Notifier(..., delivery_log=log, retry_delays_ms=[60_000, 600_000, 3_600_000])
+
+# Desde el proceso periódico que ya tengas:
+for r in await notifier.retry_due(now=datetime.now(UTC), limit=100, lease_ms=60_000):
+    print(r.notification_id, r.channel, r.result.outcome)
+
+await log.list_entries(aviso.id)  # qué pasó en cada canal, con intentos y próximo intento
+```
+
+- **Sólo se reintenta lo que contestó `failed`.** `sent`, `expired` y `skipped` son finales. Con
+  tres esperas, una entrega se intenta como mucho cuatro veces.
+- **El reintento usa las reglas de ahora**: si la persona apagó el canal, queda `skipped`; si está
+  en no molestar, `silenced`; si el aviso venció o se borró, `skipped`.
+- **Dos procesos no reintentan lo mismo.** `retry_due` reclama cada entrada por `lease_ms`; si el
+  proceso se cae, vuelve a tocar cuando vence el reclamo.
+- `deliver` también anota, y suma un intento.
+
+### Entrega diferida
+
+Con `dispatch`, `notify` guarda el aviso y te lo pasa en lugar de entregarlo: lo encolás y la
+entrega la hace tu proceso, con `deliver`. Sólo se despacha lo que se creó; un repetido no.
+
+```python
+notifier = Notifier(..., dispatch=lambda aviso: cola.put(aviso.id))
+result = await notifier.notify(evento)  # result.dispatched es True; result.deliveries, vacío
+
+# En el proceso que atiende la cola:
+aviso = await store.get(id, recipient_id)
+await notifier.deliver(aviso)
+```
 
 ### Avisos para un grupo
 

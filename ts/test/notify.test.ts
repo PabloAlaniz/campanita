@@ -7,6 +7,7 @@ import {
   EventRejectedError,
   InvalidChannelsError,
   localMinute,
+  MemoryDeliveryLog,
   MemoryPreferenceStore,
   MemoryQuietHoursStore,
   MemoryStore,
@@ -58,6 +59,8 @@ describe('recorrido', () => {
         policy: unknown;
         catalog: unknown;
         channels: string[];
+        retry_delays_ms?: number[];
+        dispatch?: boolean;
         steps: Step[];
       };
       const policy = parsePolicy(vector.policy);
@@ -69,6 +72,10 @@ describe('recorrido', () => {
       // Lo que la función de disponibilidad devuelve en este paso; sin valor, la instalación no tiene.
       let available: string[] | undefined;
       const known = new Map<string, Notification>();
+      // La hora de la llamada para `deliver`; `notify` y `retry` la traen en el paso.
+      let clock = 0;
+      const log = vector.retry_delays_ms === undefined ? undefined : new MemoryDeliveryLog();
+      const dispatched: string[] = [];
       const notifier = new Notifier({
         policy,
         catalog: parseCatalog(vector.catalog, policy),
@@ -78,6 +85,9 @@ describe('recorrido', () => {
         quietHours,
         localMinute: () => minute,
         available: () => available ?? vector.channels,
+        clock: () => new Date(clock),
+        ...(log === undefined ? {} : { deliveryLog: log, retryDelaysMs: vector.retry_delays_ms! }),
+        ...(vector.dispatch ? { dispatch: (n: Notification) => dispatched.push(n.id) } : {}),
       });
 
       for (const [index, step] of vector.steps.entries()) {
@@ -92,6 +102,20 @@ describe('recorrido', () => {
           await quietHours.setQuietHours(step['recipient_id'] as string, parseQuietHours(step['setting']));
           continue;
         }
+        if (step['op'] === 'log') {
+          const entries = await log!.list(step['id'] as string);
+          expect(
+            entries.map((e) => ({
+              channel: e.channel,
+              outcome: e.outcome,
+              attempts: e.attempts,
+              last_attempt_at_ms: e.lastAttemptAt.getTime(),
+              next_attempt_at_ms: e.nextAttemptAt === null ? null : e.nextAttemptAt.getTime(),
+            })),
+            where,
+          ).toEqual(step['expect']);
+          continue;
+        }
         minute = (step['local_minute'] as number | undefined) ?? null;
         available = step['available'] as string[] | undefined;
         const outcomes = step['outcomes'] as Record<string, string>;
@@ -100,7 +124,26 @@ describe('recorrido', () => {
           channel.sent = [];
         }
         let got: Record<string, unknown>;
+        if (step['op'] === 'retry') {
+          const retried = await notifier.retryDue({
+            now: new Date(step['now_ms'] as number),
+            limit: step['limit'] as number,
+            leaseMs: step['lease_ms'] as number,
+          });
+          const results = retried.map((r) => ({
+            notification_id: r.notificationId,
+            channel: r.channel,
+            outcome: r.result.outcome,
+            attempted: r.attempted,
+          }));
+          expect(results, where).toEqual(step['expect']);
+          const called = results.filter((r) => r.attempted).map((r) => `${r.notification_id}/${r.channel}`);
+          const sent = channels.flatMap((channel) => channel.sent.map((id) => `${id}/${channel.id}`));
+          expect(sent.sort(), where).toEqual(called.sort());
+          continue;
+        }
         if (step['op'] === 'deliver') {
+          clock = (step['at_ms'] as number | undefined) ?? 0;
           const deliveries = await notifier.deliver(known.get(step['id'] as string)!);
           got = {
             attempted: [...deliveries].filter(([, d]) => d.outcome !== 'silenced').map(([id]) => id),
@@ -131,6 +174,11 @@ describe('recorrido', () => {
               .map(([id]) => id),
             deliveries: Object.fromEntries([...result.deliveries].map(([id, delivery]) => [id, delivery.outcome])),
           };
+          if (vector.dispatch) {
+            got['dispatched'] = result.dispatched;
+            expect(dispatched, where).toEqual(result.dispatched ? [result.notification.id] : []);
+            dispatched.length = 0;
+          }
         } catch (error) {
           if (error instanceof EventRejectedError) {
             got = { error: { reason: error.reason, detail: error.detail } };

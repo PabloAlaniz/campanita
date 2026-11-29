@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  D1DeliveryLog,
   D1PreferenceStore,
   D1QuietHoursStore,
   D1Store,
@@ -20,6 +21,7 @@ import {
   recipientFromVectorRequest,
   runHttpVector,
   runPreferenceVector,
+  runDeliveryLogVector,
   runQuietHoursVector,
   runStoreVector,
   StoreError,
@@ -49,6 +51,12 @@ const store = async (): Promise<D1Store> => {
 };
 const preferences = async (): Promise<D1PreferenceStore> => {
   const made = new D1PreferenceStore(db, { table: table() });
+  await made.createSchema();
+  return made;
+};
+
+const deliveryLog = async (): Promise<D1DeliveryLog> => {
+  const made = new D1DeliveryLog(db, { table: table() });
   await made.createSchema();
   return made;
 };
@@ -239,6 +247,14 @@ it('el recorrido completo sobre D1', async () => {
 
   expect(sent).toEqual(['ana@example.com: Beto comentó', 'ana@example.com: Nuevo inicio de sesión desde Firefox']);
   expect(await notifications.countUnread('ana')).toBe(3);
+});
+
+describe('D1DeliveryLog', () => {
+  for (const file of files('registro')) {
+    it(`registro/${file.replace('.json', '')}`, async () => {
+      await runDeliveryLogVector(load('registro', file), deliveryLog);
+    });
+  }
 });
 
 describe('D1QuietHoursStore', () => {

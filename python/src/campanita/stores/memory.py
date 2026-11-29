@@ -21,6 +21,7 @@ from .._inbox import (
 )
 from .._quiet import QuietHours
 from .._types import Change, Overrides
+from ..ports import DeliveryEntry
 
 
 class MemoryStore:
@@ -109,6 +110,12 @@ class MemoryStore:
             changed += 1
         return changed
 
+    async def get(self, id: str, recipient_id: str) -> Notification | None:
+        item = self._by_id.get(id)
+        if item is None or item.recipient_id != recipient_id:
+            return None
+        return replace(item, payload=copy.deepcopy(dict(item.payload)))
+
     async def delete(self, id: str, recipient_id: str) -> bool:
         item = self._by_id.get(id)
         if item is None or item.recipient_id != recipient_id:
@@ -188,3 +195,43 @@ class MemoryPreferenceStore:
                         del mine[change.category]
             else:
                 mine.setdefault(change.category, {})[change.channel] = change.enabled
+
+
+class MemoryDeliveryLog:
+    """El registro de entregas, en el proceso."""
+
+    def __init__(self) -> None:
+        self._entries: dict[tuple[str, str], DeliveryEntry] = {}
+        self._claims: dict[tuple[str, str], int] = {}
+
+    async def save(self, entry: DeliveryEntry) -> None:
+        key = (entry.notification_id, entry.channel)
+        self._entries[key] = replace(
+            entry,
+            last_attempt_at=from_ms(to_ms(entry.last_attempt_at)),
+            next_attempt_at=None if entry.next_attempt_at is None else from_ms(to_ms(entry.next_attempt_at)),
+        )
+        self._claims.pop(key, None)
+
+    async def list_entries(self, notification_id: str) -> list[DeliveryEntry]:
+        # `str` se compara por punto de código, que es el orden que pide el spec.
+        return [self._entries[key] for key in sorted(self._entries) if key[0] == notification_id]
+
+    async def due(self, *, now: datetime, limit: int, claim_until: datetime) -> list[DeliveryEntry]:
+        limit = check_limit(limit)
+        at = to_ms(now)
+        found = sorted(
+            (
+                entry
+                for key, entry in self._entries.items()
+                if entry.outcome == "failed"
+                and entry.next_attempt_at is not None
+                and to_ms(entry.next_attempt_at) <= at
+                and self._claims.get(key, at) <= at
+            ),
+            key=lambda e: (to_ms(e.next_attempt_at or now), e.notification_id, e.channel),
+        )[:limit]
+        until = to_ms(claim_until)
+        for entry in found:
+            self._claims[(entry.notification_id, entry.channel)] = until
+        return found

@@ -7,6 +7,10 @@
 - La bandeja: guardar sin duplicar, paginar por cursor, contar los no leídos y marcarlos como
   leídos, especificada como secuencias que cualquier base tiene que reproducir.
 - Las preferencias guardadas, especificadas de la misma forma.
+- Registro y reintento de entregas: qué pasó con cada entrega queda anotado, y lo que falló se
+  reintenta con las esperas que da quien integra, repartido entre procesos sin repetir.
+- Entrega diferida: el aviso se guarda y se le pasa a una función de despacho, para entregarlo
+  desde la cola de quien integra.
 - Vencimiento y borrado: un tipo dice cuánto vive su aviso, lo vencido deja de verse aunque no se
   haya borrado, y se borra uno por uno o por tandas.
 - Restablecer preferencias: `null` en una celda la devuelve al valor de la política, y la matriz
@@ -40,16 +44,14 @@
 
 1. **Más de push.** Los transportes en Python, uno para FCM, y del lado del navegador, suscribir
    y mostrar el aviso desde el service worker.
-2. **Registro y reintento de entregas.** Guardar qué pasó con cada entrega y volver a intentar
-   las que fallaron.
-3. **Más de email.** SMTP en TypeScript, mensajes en HTML y qué hacer con los rebotes.
-4. **Avisos al instante.** Hoy la interfaz mira el contador cada tanto; después, Server-Sent
+2. **Más de email.** SMTP en TypeScript, mensajes en HTML y qué hacer con los rebotes.
+3. **Avisos al instante.** Hoy la interfaz mira el contador cada tanto; después, Server-Sent
    Events sobre el mismo contrato.
-5. **Un servicio listo para desplegar.** El contrato HTTP en un proceso propio, con su base, para
+4. **Un servicio listo para desplegar.** El contrato HTTP en un proceso propio, con su base, para
    quien no quiera embeber la librería.
-6. **Avisos en varios idiomas.** El payload ya se guarda entero para poder redactar de nuevo.
-7. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no
-   molestar. Depende del registro de entregas.
+5. **Avisos en varios idiomas.** El payload ya se guarda entero para poder redactar de nuevo.
+6. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no
+   molestar, a partir de lo que el registro de entregas anotó como `silenced`.
 
 ## Fuera de alcance
 

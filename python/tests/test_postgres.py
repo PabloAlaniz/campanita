@@ -24,8 +24,14 @@ from psycopg_pool import AsyncConnectionPool, AsyncNullConnectionPool
 from test_http import Stores, run_http_vector
 
 from campanita import Change, Draft, FeedQuery, StoreError
-from campanita.conformance import run_preference_vector, run_quiet_hours_vector, run_store_vector
+from campanita.conformance import (
+    run_delivery_log_vector,
+    run_preference_vector,
+    run_quiet_hours_vector,
+    run_store_vector,
+)
 from campanita.stores import (
+    PostgresDeliveryLog,
     PostgresPreferenceStore,
     PostgresQuietHoursStore,
     PostgresStore,
@@ -145,6 +151,12 @@ async def new_preferences(db: Any) -> PostgresPreferenceStore:
     return made
 
 
+async def new_log(db: Any) -> PostgresDeliveryLog:
+    made = PostgresDeliveryLog(db, table=table())
+    await made.create_schema()
+    return made
+
+
 async def new_quiet_hours(db: Any) -> PostgresQuietHoursStore:
     made = PostgresQuietHoursStore(db, table=table())
     await made.create_schema()
@@ -188,6 +200,13 @@ def test_secuencia_de_preferencias(path: Path, opener: Opener) -> None:
 def test_secuencia_de_horarios(path: Path, opener: Opener) -> None:
     vector = json.loads(path.read_text(encoding="utf-8"))
     run(opener, lambda db: run_quiet_hours_vector(vector, lambda: new_quiet_hours(db)))
+
+
+@pytest.mark.parametrize("opener", OPENERS.values(), ids=OPENERS.keys())
+@pytest.mark.parametrize("path", vectors("registro"), ids=lambda p: p.stem)
+def test_secuencia_del_registro(path: Path, opener: Opener) -> None:
+    vector = json.loads(path.read_text(encoding="utf-8"))
+    run(opener, lambda db: run_delivery_log_vector(vector, lambda: new_log(db)))
 
 
 @pytest.mark.parametrize("opener", OPENERS.values(), ids=OPENERS.keys())

@@ -1,0 +1,214 @@
+{
+ "spec": "0",
+ "id": "registro/basico",
+ "kind": "registro",
+ "steps": [
+  {
+   "note": "un aviso sin entregas no tiene entradas",
+   "op": "list",
+   "notification_id": "n1",
+   "expect": []
+  },
+  {
+   "note": "una entrega que salió",
+   "op": "save",
+   "entry": {
+    "notification_id": "n1",
+    "recipient_id": "ana",
+    "channel": "email",
+    "outcome": "sent",
+    "attempts": 1,
+    "last_attempt_at_ms": 1000,
+    "next_attempt_at_ms": null,
+    "provider_message_id": "m-1",
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "otro canal del mismo aviso",
+   "op": "save",
+   "entry": {
+    "notification_id": "n1",
+    "recipient_id": "ana",
+    "channel": "push",
+    "outcome": "failed",
+    "attempts": 1,
+    "last_attempt_at_ms": 1000,
+    "next_attempt_at_ms": 6000,
+    "provider_message_id": null,
+    "error": "sin respuesta"
+   },
+   "expect": null
+  },
+  {
+   "note": "otro aviso",
+   "op": "save",
+   "entry": {
+    "notification_id": "n2",
+    "recipient_id": "ana",
+    "channel": "email",
+    "outcome": "skipped",
+    "attempts": 1,
+    "last_attempt_at_ms": 2000,
+    "next_attempt_at_ms": null,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "las entradas de un aviso, por canal",
+   "op": "list",
+   "notification_id": "n1",
+   "expect": [
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "sent",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": null,
+     "provider_message_id": "m-1",
+     "error": null
+    },
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "push",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": 6000,
+     "provider_message_id": null,
+     "error": "sin respuesta"
+    }
+   ]
+  },
+  {
+   "note": "guardar de nuevo el mismo aviso y canal la reemplaza",
+   "op": "save",
+   "entry": {
+    "notification_id": "n1",
+    "recipient_id": "ana",
+    "channel": "push",
+    "outcome": "sent",
+    "attempts": 2,
+    "last_attempt_at_ms": 6000,
+    "next_attempt_at_ms": null,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "queda la última",
+   "op": "list",
+   "notification_id": "n1",
+   "expect": [
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "sent",
+     "attempts": 1,
+     "last_attempt_at_ms": 1000,
+     "next_attempt_at_ms": null,
+     "provider_message_id": "m-1",
+     "error": null
+    },
+    {
+     "notification_id": "n1",
+     "recipient_id": "ana",
+     "channel": "push",
+     "outcome": "sent",
+     "attempts": 2,
+     "last_attempt_at_ms": 6000,
+     "next_attempt_at_ms": null,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  },
+  {
+   "note": "cada aviso tiene lo suyo",
+   "op": "list",
+   "notification_id": "n2",
+   "expect": [
+    {
+     "notification_id": "n2",
+     "recipient_id": "ana",
+     "channel": "email",
+     "outcome": "skipped",
+     "attempts": 1,
+     "last_attempt_at_ms": 2000,
+     "next_attempt_at_ms": null,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  },
+  {
+   "note": "canales en orden por punto de código",
+   "op": "save",
+   "entry": {
+    "notification_id": "n3",
+    "recipient_id": "ana",
+    "channel": "😀",
+    "outcome": "failed",
+    "attempts": 1,
+    "last_attempt_at_ms": 1,
+    "next_attempt_at_ms": null,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "canales en orden por punto de código (2)",
+   "op": "save",
+   "entry": {
+    "notification_id": "n3",
+    "recipient_id": "ana",
+    "channel": "～",
+    "outcome": "failed",
+    "attempts": 1,
+    "last_attempt_at_ms": 1,
+    "next_attempt_at_ms": null,
+    "provider_message_id": null,
+    "error": null
+   },
+   "expect": null
+  },
+  {
+   "note": "no por unidades UTF-16",
+   "op": "list",
+   "notification_id": "n3",
+   "expect": [
+    {
+     "notification_id": "n3",
+     "recipient_id": "ana",
+     "channel": "～",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1,
+     "next_attempt_at_ms": null,
+     "provider_message_id": null,
+     "error": null
+    },
+    {
+     "notification_id": "n3",
+     "recipient_id": "ana",
+     "channel": "😀",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 1,
+     "next_attempt_at_ms": null,
+     "provider_message_id": null,
+     "error": null
+    }
+   ]
+  }
+ ]
+}

@@ -18,6 +18,7 @@ import {
   parseCatalog,
   parsePolicy,
   parseQuietHours,
+  PostgresDeliveryLog,
   PostgresPreferenceStore,
   PostgresQuietHoursStore,
   PostgresStore,
@@ -25,6 +26,7 @@ import {
   recipientFromVectorRequest,
   runHttpVector,
   runPreferenceVector,
+  runDeliveryLogVector,
   runQuietHoursVector,
   runStoreVector,
   StoreError,
@@ -128,6 +130,11 @@ describe.skipIf(URL_ === undefined)('Postgres', () => {
     };
     const preferences = async (): Promise<PostgresPreferenceStore> => {
       const made = new PostgresPreferenceStore(db, { table: table() });
+      await made.createSchema();
+      return made;
+    };
+    const deliveryLog = async (): Promise<PostgresDeliveryLog> => {
+      const made = new PostgresDeliveryLog(db, { table: table() });
       await made.createSchema();
       return made;
     };
@@ -282,6 +289,14 @@ describe.skipIf(URL_ === undefined)('Postgres', () => {
         ]);
         expect(await made.getOverrides('ana')).toEqual({ activity: { email: false, sms: true } });
       });
+    });
+
+    describe('PostgresDeliveryLog', () => {
+      for (const file of files('registro')) {
+        it(`registro/${file.replace('.json', '')}`, async () => {
+          await runDeliveryLogVector(load('registro', file), deliveryLog);
+        });
+      }
     });
 
     describe('PostgresQuietHoursStore', () => {

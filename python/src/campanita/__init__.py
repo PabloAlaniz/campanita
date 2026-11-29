@@ -8,7 +8,7 @@ puertos (`campanita.ports`).
 from ._catalog import Catalog, Draft, TypeSpec, build_notification, parse_catalog
 from ._channels import effective_matrix, resolve_channels, validate_patch
 from ._inbox import AddResult, Cursor, FeedPage, FeedQuery, Notification, StoreError, StoreReason
-from ._notify import InvalidChannels, Notifier, NotifyResult
+from ._notify import InvalidChannels, Notifier, NotifyResult, RetryResult
 from ._policy import Policy, parse_policy
 from ._quiet import InvalidQuietHours, QuietHours, is_quiet, local_minute, parse_quiet_hours
 from ._templates import render_template
@@ -59,6 +59,7 @@ __all__ = [
     "Policy",
     "QuietHours",
     "RejectionReason",
+    "RetryResult",
     "StoreError",
     "StoreReason",
     "TemplateError",

@@ -1,8 +1,16 @@
 /** El recorrido completo: armar el aviso, guardarlo y entregarlo. */
-import type { DeliveryChannel, DeliveryResult, NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
+import type {
+  DeliveryChannel,
+  DeliveryEntry,
+  DeliveryLogStore,
+  DeliveryResult,
+  NotificationStore,
+  PreferenceStore,
+  QuietHoursStore,
+} from '../ports.js';
 import { buildNotification } from './catalog.js';
 import { resolveChannels } from './channels.js';
-import type { AddResult, Notification } from './inbox.js';
+import { checkLimit, isExpired, type AddResult, type Notification } from './inbox.js';
 import { isQuiet, localMinute } from './quiet.js';
 import { EventRejectedError, INBOX, type Catalog, type Policy } from './types.js';
 
@@ -28,6 +36,20 @@ export interface NotifyResult {
    * los que no se intentaron por no molestar (`silenced`).
    */
   readonly deliveries: ReadonlyMap<string, DeliveryResult>;
+  /** `true` cuando se le pasó el aviso a `dispatch` en lugar de entregarlo. */
+  readonly dispatched: boolean;
+}
+
+/** Lo que pasó con un reintento de `Notifier.retryDue`. */
+export interface RetryResult {
+  readonly notificationId: string;
+  readonly channel: string;
+  readonly result: DeliveryResult;
+  /**
+   * `false` cuando el canal no se llamó: el aviso ya no estaba, el canal ya no
+   * correspondía o la persona estaba en no molestar.
+   */
+  readonly attempted: boolean;
 }
 
 /** Un miembro de un grupo: a quién le queda la copia y con qué `id`. */
@@ -62,6 +84,18 @@ export interface NotifierOptions {
   readonly newId?: () => string;
   /** Por omisión, `new Date()`. */
   readonly clock?: () => Date;
+  /** El registro de entregas. Sin registro no se anota nada. */
+  readonly deliveryLog?: DeliveryLogStore;
+  /**
+   * Las esperas entre intentos, en milisegundos. Sin esperas, lo que falla no
+   * se reintenta. Hace falta `deliveryLog`.
+   */
+  readonly retryDelaysMs?: readonly number[];
+  /**
+   * Con despacho, `notify` guarda el aviso y se lo pasa, en lugar de
+   * entregarlo: la entrega la hace después quien integra, con `deliver`.
+   */
+  readonly dispatch?: (notification: Notification) => unknown;
 }
 
 /**
@@ -73,9 +107,19 @@ export class Notifier {
   readonly #options: NotifierOptions;
   readonly #channels: Map<string, DeliveryChannel>;
 
+  readonly #delays: readonly number[];
+
   constructor(options: NotifierOptions) {
     this.#options = options;
     this.#channels = checkChannels(options.channels ?? []);
+    const delays = [...(options.retryDelaysMs ?? [])];
+    if (delays.some((d) => !Number.isSafeInteger(d) || d < 1)) {
+      throw new TypeError('cada espera tiene que ser un entero de milisegundos mayor que cero');
+    }
+    if (delays.length > 0 && options.deliveryLog === undefined) {
+      throw new TypeError('para reintentar hace falta un registro de entregas (`deliveryLog`)');
+    }
+    this.#delays = delays;
   }
 
   /**
@@ -103,7 +147,7 @@ export class Notifier {
     // El aviso ya existía: no se copia ni se vuelve a entregar. Reintentar una
     // entrega fallida es decisión de quien llama (con `deliver`).
     if (!added.created) {
-      return { notification: added.notification, created: false, copies: [], deliveries: new Map() };
+      return { notification: added.notification, created: false, copies: [], deliveries: new Map(), dispatched: false };
     }
     // Las copias van a la bandeja de cada miembro y no se entregan: el aviso
     // sale una sola vez, por los canales del grupo.
@@ -112,8 +156,12 @@ export class Notifier {
       copies.push(await store.add({ ...draft, recipientId: member.recipient_id }, { id: member.id, createdAt, expiresAt }));
     }
 
+    if (this.#options.dispatch !== undefined) {
+      await this.#options.dispatch(added.notification);
+      return { notification: added.notification, created: true, copies, deliveries: new Map(), dispatched: true };
+    }
     const deliveries = await this.#deliver(added.notification, added.notification.createdAt);
-    return { notification: added.notification, created: true, copies, deliveries };
+    return { notification: added.notification, created: true, copies, deliveries, dispatched: false };
   }
 
   /**
@@ -133,21 +181,85 @@ export class Notifier {
     return this.#deliver(notification, (this.#options.clock ?? (() => new Date()))());
   }
 
+  /**
+   * Reintenta las entregas del registro que tocan en `now`, como mucho `limit`.
+   * Cada una se reclama por `leaseMs` milisegundos, así dos procesos no
+   * reintentan lo mismo. Se entrega sólo por el canal que falló, con las
+   * preferencias, la disponibilidad y el horario de ahora. Quién la llama y
+   * cada cuánto es de quien integra.
+   */
+  async retryDue(options: { now: Date; limit: number; leaseMs: number }): Promise<RetryResult[]> {
+    const log = this.#options.deliveryLog;
+    if (log === undefined) throw new TypeError('para reintentar hace falta un registro de entregas (`deliveryLog`)');
+    const limit = checkLimit(options.limit);
+    if (!Number.isSafeInteger(options.leaseMs) || options.leaseMs < 1) {
+      throw new TypeError('`leaseMs` tiene que ser un entero mayor que cero');
+    }
+    const { now } = options;
+    const due = await log.due({ now, limit, claimUntil: new Date(now.getTime() + options.leaseMs) });
+    const results: RetryResult[] = [];
+    for (const entry of due) {
+      const notification = await this.#options.store.get(entry.notificationId, entry.recipientId);
+      let result: DeliveryResult = { outcome: 'skipped' };
+      let attempted = false;
+      if (
+        notification !== null &&
+        !isExpired(notification, now) &&
+        Object.hasOwn(this.#options.policy, notification.category) &&
+        (await this.#targets(notification)).includes(entry.channel)
+      ) {
+        const silent = await this.#isQuiet(notification.recipientId, now);
+        [result, attempted] = await this.#one(notification, entry.channel, silent);
+      }
+      await log.save(nextEntry(entry, result, attempted, now, this.#delays));
+      results.push({ notificationId: entry.notificationId, channel: entry.channel, result, attempted });
+    }
+    return results;
+  }
+
+  /** Los canales por los que sale el aviso ahora, ordenados por punto de código. */
+  async #targets(notification: Notification): Promise<string[]> {
+    const overrides = await this.#options.preferences.getOverrides(notification.recipientId, {
+      scope: notification.scope,
+    });
+    return resolveChannels(this.#options.policy, notification.category, overrides, await this.#usable(notification));
+  }
+
+  /** Entrega por un canal que corresponde. Devuelve el resultado y si se llamó al canal. */
+  async #one(notification: Notification, channelId: string, silent: boolean): Promise<[DeliveryResult, boolean]> {
+    if (silent && !this.#options.policy[notification.category]![channelId]!.urgent) {
+      return [{ outcome: 'silenced' }, false];
+    }
+    return [await deliver(this.#channels.get(channelId)!, notification), true];
+  }
+
   /** Los pasos 6 a 9 del recorrido. `moment` es el instante para el horario de no molestar. */
   async #deliver(notification: Notification, moment: Date): Promise<Map<string, DeliveryResult>> {
-    const { policy, preferences } = this.#options;
+    const log = this.#options.deliveryLog;
     const deliveries = new Map<string, DeliveryResult>();
-    const overrides = await preferences.getOverrides(notification.recipientId, { scope: notification.scope });
-    const usable = await this.#usable(notification);
-    // `resolveChannels` ya los devuelve ordenados por punto de código.
-    const targets = resolveChannels(policy, notification.category, overrides, usable);
+    const targets = await this.#targets(notification);
     const silent = targets.length > 0 && (await this.#isQuiet(notification.recipientId, moment));
+    const before = new Map<string, DeliveryEntry>();
+    if (log !== undefined && targets.length > 0) {
+      for (const entry of await log.list(notification.id)) before.set(entry.channel, entry);
+    }
     for (const channelId of targets) {
-      if (silent && !policy[notification.category]![channelId]!.urgent) {
-        deliveries.set(channelId, { outcome: 'silenced' });
-        continue;
+      const [result, attempted] = await this.#one(notification, channelId, silent);
+      deliveries.set(channelId, result);
+      if (log !== undefined) {
+        const previous: DeliveryEntry = before.get(channelId) ?? {
+          notificationId: notification.id,
+          recipientId: notification.recipientId,
+          channel: channelId,
+          outcome: 'skipped',
+          attempts: 0,
+          lastAttemptAt: moment,
+          nextAttemptAt: null,
+          providerMessageId: null,
+          error: null,
+        };
+        await log.save(nextEntry(previous, result, attempted, moment, this.#delays));
       }
-      deliveries.set(channelId, await deliver(this.#channels.get(channelId)!, notification));
     }
     return deliveries;
   }
@@ -207,6 +319,29 @@ function checkChannels(channels: Iterable<DeliveryChannel>): Map<string, Deliver
     byId.set(id, channel);
   }
   return byId;
+}
+
+/** La entrada que queda después de un resultado, con su próximo intento. */
+function nextEntry(
+  before: DeliveryEntry,
+  result: DeliveryResult,
+  attempted: boolean,
+  at: Date,
+  delays: readonly number[],
+): DeliveryEntry {
+  const attempts = before.attempts + (attempted ? 1 : 0);
+  const retry = result.outcome === 'failed' && attempts >= 1 && attempts <= delays.length;
+  return {
+    notificationId: before.notificationId,
+    recipientId: before.recipientId,
+    channel: before.channel,
+    outcome: result.outcome,
+    attempts,
+    lastAttemptAt: new Date(at),
+    nextAttemptAt: retry ? new Date(at.getTime() + delays[attempts - 1]!) : null,
+    providerMessageId: result.providerMessageId ?? null,
+    error: result.error ?? null,
+  };
 }
 
 /** Un canal no debería lanzar, pero si lanza no puede cortar a los demás. */

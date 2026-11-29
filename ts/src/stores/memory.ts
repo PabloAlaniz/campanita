@@ -13,7 +13,7 @@ import {
 } from '../core/inbox.js';
 import type { QuietHours } from '../core/quiet.js';
 import type { Change, Draft, Overrides } from '../core/types.js';
-import type { NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
+import type { DeliveryEntry, DeliveryLogStore, NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
 
 /** Todo vive en el proceso y se pierde al terminar. */
 export class MemoryStore implements NotificationStore {
@@ -103,6 +103,11 @@ export class MemoryStore implements NotificationStore {
       changed += 1;
     }
     return changed;
+  }
+
+  async get(id: string, recipientId: string): Promise<Notification | null> {
+    const item = this.#byId.get(id);
+    return item === undefined || item.recipientId !== recipientId ? null : copy(item);
   }
 
   async delete(id: string, recipientId: string): Promise<boolean> {
@@ -213,4 +218,59 @@ function getOrCreate<K, IK, IV>(map: Map<K, Map<IK, IV>>, key: K): Map<IK, IV> {
     map.set(key, inner);
   }
   return inner;
+}
+
+/** El registro de entregas, en el proceso. */
+export class MemoryDeliveryLog implements DeliveryLogStore {
+  /** Aviso → canal → entrada. Dos niveles: ningún separador puede chocar. */
+  readonly #entries = new Map<string, Map<string, DeliveryEntry>>();
+  readonly #claims = new Map<string, Map<string, number>>();
+
+  async save(entry: DeliveryEntry): Promise<void> {
+    getOrCreate(this.#entries, entry.notificationId).set(entry.channel, copyEntry(entry));
+    this.#claims.get(entry.notificationId)?.delete(entry.channel);
+  }
+
+  async list(notificationId: string): Promise<DeliveryEntry[]> {
+    const mine = this.#entries.get(notificationId);
+    if (mine === undefined) return [];
+    return [...mine.values()].sort((a, b) => byCodePoint(a.channel, b.channel)).map(copyEntry);
+  }
+
+  async due(options: { now: Date; limit: number; claimUntil: Date }): Promise<DeliveryEntry[]> {
+    const limit = checkLimit(options.limit);
+    const at = toMs(options.now);
+    const found: DeliveryEntry[] = [];
+    for (const [notificationId, byChannel] of this.#entries) {
+      for (const entry of byChannel.values()) {
+        const claimed = this.#claims.get(notificationId)?.get(entry.channel);
+        if (
+          entry.outcome === 'failed' &&
+          entry.nextAttemptAt !== null &&
+          entry.nextAttemptAt.getTime() <= at &&
+          (claimed === undefined || claimed <= at)
+        ) {
+          found.push(entry);
+        }
+      }
+    }
+    found.sort(
+      (a, b) =>
+        a.nextAttemptAt!.getTime() - b.nextAttemptAt!.getTime() ||
+        byCodePoint(a.notificationId, b.notificationId) ||
+        byCodePoint(a.channel, b.channel),
+    );
+    const picked = found.slice(0, limit);
+    const until = toMs(options.claimUntil);
+    for (const entry of picked) getOrCreate(this.#claims, entry.notificationId).set(entry.channel, until);
+    return picked.map(copyEntry);
+  }
+}
+
+function copyEntry(entry: DeliveryEntry): DeliveryEntry {
+  return {
+    ...entry,
+    lastAttemptAt: new Date(toMs(entry.lastAttemptAt)),
+    nextAttemptAt: entry.nextAttemptAt === null ? null : new Date(toMs(entry.nextAttemptAt)),
+  };
 }

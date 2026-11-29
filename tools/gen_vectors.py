@@ -1099,6 +1099,12 @@ class Modelo:
                 changed += 1
         return changed
 
+    def get(self, notification_id: str, recipient_id: str) -> dict | None:
+        for row in self.rows:
+            if row["id"] == notification_id and row["recipient_id"] == recipient_id:
+                return row
+        return None
+
     def delete(self, notification_id: str, recipient_id: str) -> bool:
         for row in self.rows:
             if row["id"] == notification_id and row["recipient_id"] == recipient_id:
@@ -1161,6 +1167,11 @@ class Guion:
         if now_ms is not None:
             args["now_ms"] = now_ms
         return self._step(note, "count_unread", args, self.modelo.count_unread(recipient, scope, cap, now_ms))
+
+    def get(self, note, new_id, recipient="ana"):
+        args = {"id": new_id, "recipient_id": recipient}
+        row = self.modelo.get(new_id, recipient)
+        return self._step(note, "get", args, None if row is None else dict(row))
 
     def delete(self, note, new_id, recipient="ana"):
         args = {"id": new_id, "recipient_id": recipient}
@@ -1463,6 +1474,21 @@ def bandeja_vencimiento() -> dict:
     return vector("bandeja/vencimiento", "bandeja", g.steps)
 
 
+def bandeja_leer_uno() -> dict:
+    g = Guion()
+    g.add("uno", "n1", 1000, expires_ms=2000)
+    g.add("de beto", "b1", 1000, recipient="beto")
+    assert g.get("se lee por id y persona", "n1")["id"] == "n1"
+    assert g.get("aunque esté vencido: no mira el vencimiento", "n1")["expires_at_ms"] == 2000
+    assert g.get("lo de otra persona no", "b1") is None
+    assert g.get("uno que no existe", "zz") is None
+    g.read("leído", "n1", 1500)
+    assert g.get("se ve con su lectura", "n1")["read_at_ms"] == 1500
+    g.delete("borrado", "n1")
+    assert g.get("ya no está", "n1") is None
+    return vector("bandeja/leer-uno", "bandeja", g.steps)
+
+
 def bandeja_borrar() -> dict:
     g = Guion()
     g.add("uno", "n1", 1000, expires_ms=5000)
@@ -1632,6 +1658,150 @@ def guardadas_aislamiento() -> dict:
     g.save("categoría `x y` con canal `z`", [("x y", "z", True), ("x", "y z", False)], recipient="dani")
     assert g.get("tampoco las celdas", recipient="dani") == {"x y": {"z": True}, "x": {"y z": False}}
     return vector("preferencias-guardadas/aislamiento", "preferencias-guardadas", g.steps)
+
+
+# ---------------------------------------------------------------------------
+# El registro de entregas: una entrada por (aviso, canal) y un reclamo aparte.
+# ---------------------------------------------------------------------------
+
+ENTRADA = (
+    "notification_id",
+    "recipient_id",
+    "channel",
+    "outcome",
+    "attempts",
+    "last_attempt_at_ms",
+    "next_attempt_at_ms",
+    "provider_message_id",
+    "error",
+)
+
+
+class Registro:
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, str], dict] = {}
+        self.claims: dict[tuple[str, str], int] = {}
+
+    def save(self, entry: dict) -> None:
+        assert tuple(entry) == ENTRADA, entry
+        key = (entry["notification_id"], entry["channel"])
+        self.rows[key] = dict(entry)
+        self.claims.pop(key, None)
+
+    def list(self, notification_id: str) -> list[dict]:
+        return [dict(self.rows[key]) for key in sorted(self.rows) if key[0] == notification_id]
+
+    def due(self, now_ms: int, limit: object, claim_until_ms: int) -> object:
+        if type(limit) is not int or limit < 1:
+            return {"error": "invalid_limit"}
+        tocan = sorted(
+            (
+                row
+                for key, row in self.rows.items()
+                if row["outcome"] == "failed"
+                and row["next_attempt_at_ms"] is not None
+                and row["next_attempt_at_ms"] <= now_ms
+                and self.claims.get(key, now_ms) <= now_ms
+            ),
+            key=lambda row: (row["next_attempt_at_ms"], row["notification_id"], row["channel"]),
+        )[:limit]
+        for row in tocan:
+            self.claims[(row["notification_id"], row["channel"])] = claim_until_ms
+        return [dict(row) for row in tocan]
+
+
+def entrada(
+    notification_id="n1", channel="email", outcome="failed", attempts=1, at=1000, next_at=None, **extra
+):
+    base = {
+        "notification_id": notification_id,
+        "recipient_id": extra.pop("recipient_id", "ana"),
+        "channel": channel,
+        "outcome": outcome,
+        "attempts": attempts,
+        "last_attempt_at_ms": at,
+        "next_attempt_at_ms": next_at,
+        "provider_message_id": extra.pop("provider_message_id", None),
+        "error": extra.pop("error", None),
+    }
+    assert not extra, extra
+    return base
+
+
+class GuionRegistro:
+    def __init__(self) -> None:
+        self.modelo, self.steps = Registro(), []
+
+    def save(self, note: str, entry: dict) -> None:
+        self.modelo.save(entry)
+        self.steps.append({"note": note, "op": "save", "entry": entry, "expect": None})
+
+    def list(self, note: str, notification_id: str) -> list[dict]:
+        got = self.modelo.list(notification_id)
+        self.steps.append({"note": note, "op": "list", "notification_id": notification_id, "expect": got})
+        return got
+
+    def due(self, note: str, now_ms: int, limit: object, claim_until_ms: int) -> object:
+        got = self.modelo.due(now_ms, limit, claim_until_ms)
+        self.steps.append(
+            {
+                "note": note,
+                "op": "due",
+                "now_ms": now_ms,
+                "limit": limit,
+                "claim_until_ms": claim_until_ms,
+                "expect": got,
+            }
+        )
+        return got
+
+
+def pares(entries: object) -> list[tuple[str, str]]:
+    assert isinstance(entries, list)
+    return [(e["notification_id"], e["channel"]) for e in entries]
+
+
+def registro_basico() -> dict:
+    g = GuionRegistro()
+    assert g.list("un aviso sin entregas no tiene entradas", "n1") == []
+    g.save("una entrega que salió", entrada(outcome="sent", provider_message_id="m-1"))
+    g.save("otro canal del mismo aviso", entrada(channel="push", next_at=6000, error="sin respuesta"))
+    g.save("otro aviso", entrada("n2", channel="email", outcome="skipped", attempts=1, at=2000))
+    got = g.list("las entradas de un aviso, por canal", "n1")
+    assert [e["channel"] for e in got] == ["email", "push"] and got[0]["provider_message_id"] == "m-1"
+    g.save(
+        "guardar de nuevo el mismo aviso y canal la reemplaza",
+        entrada(channel="push", outcome="sent", attempts=2, at=6000),
+    )
+    assert g.list("queda la última", "n1")[1]["attempts"] == 2
+    assert [e["channel"] for e in g.list("cada aviso tiene lo suyo", "n2")] == ["email"]
+    g.save("canales en orden por punto de código", entrada("n3", channel="\U0001f600", at=1))
+    g.save("canales en orden por punto de código (2)", entrada("n3", channel="～", at=1))
+    assert [e["channel"] for e in g.list("no por unidades UTF-16", "n3")] == ["～", "\U0001f600"]
+    return vector("registro/basico", "registro", g.steps)
+
+
+def registro_reclamos() -> dict:
+    g = GuionRegistro()
+    g.save("falló, toca a los 5 segundos", entrada("n1", next_at=5000))
+    g.save("falló, toca a los 3 segundos", entrada("n2", next_at=3000))
+    g.save("falló, sin reintento", entrada("n3", next_at=None))
+    g.save("salió: no toca nunca", entrada("n4", outcome="sent", next_at=1000))
+    g.save("silenciado: tampoco", entrada("n5", outcome="silenced", attempts=0, next_at=1000))
+    g.save("otro canal de n1, a la misma hora", entrada("n1", channel="push", next_at=5000))
+    assert g.due("el límite tiene que ser mayor que cero", 9000, 0, 10000) == {"error": "invalid_limit"}
+    assert g.due("el límite no puede ser nulo", 9000, None, 10000) == {"error": "invalid_limit"}
+    assert pares(g.due("antes de que toque nada", 2999, 10, 4000)) == []
+    assert pares(g.due("toca justo en next_attempt_at", 3000, 10, 4000)) == [("n2", "email")]
+    assert pares(g.due("lo reclamado no se vuelve a dar mientras dure el reclamo", 3500, 10, 4500)) == []
+    assert pares(g.due("vencido el reclamo, vuelve a tocar", 4000, 10, 4500)) == [("n2", "email")]
+    got = g.due("primero lo que tocaba antes, después aviso y canal", 9000, 2, 20000)
+    assert pares(got) == [("n2", "email"), ("n1", "email")]
+    assert pares(g.due("la tanda siguiente", 9000, 2, 20000)) == [("n1", "push")]
+    g.save("guardar libera el reclamo", entrada("n1", attempts=2, at=9000, next_at=9500))
+    assert pares(g.due("y vuelve a tocar con su nueva hora", 9500, 10, 20000)) == [("n1", "email")]
+    assert "claim_until_ms" not in g.list("el reclamo no es parte de la entrada", "n1")[0]
+    return vector("registro/reclamos", "registro", g.steps)
 
 
 # ---------------------------------------------------------------------------
@@ -1990,11 +2160,21 @@ RECORRIDO_CATALOGO_SILENCIO = {
 
 
 class Recorrido:
-    def __init__(self, policy: dict, catalog: dict, channels: list[str]) -> None:
+    def __init__(
+        self,
+        policy: dict,
+        catalog: dict,
+        channels: list[str],
+        retry_delays: list[int] | None = None,
+        dispatch: bool = False,
+    ) -> None:
         assert is_valid_policy(policy) and is_valid_catalog(catalog, policy) and valid_channels(channels)
+        assert retry_delays is None or all(type(d) is int and d > 0 for d in retry_delays)
         self.policy, self.catalog, self.channels = policy, catalog, channels
         self.store, self.prefs, self.steps = Modelo(), Ajustes(), []
         self.quiet_hours: dict[str, dict] = {}
+        self.retry_delays, self.dispatch = retry_delays, dispatch
+        self.log = None if retry_delays is None else Registro()
 
     def quiet(self, note: str, setting: dict, recipient="ana") -> None:
         assert valid_quiet_hours(setting), "el generador recibió un horario inválido"
@@ -2052,12 +2232,17 @@ class Recorrido:
         notification_id: str,
         minute: int | None = None,
         available: list[str] | None = None,
+        at_ms: int | None = None,
         **outcomes: str,
     ) -> dict:
-        """Entrega otra vez un aviso que ya está en el almacén, sin guardar nada."""
+        """Entrega otra vez un aviso que ya está en el almacén, sin guardar nada.
+        `at_ms` es la hora de la llamada: con registro, es la del intento."""
+        assert self.log is None or at_ms is not None
         row = next(row for row in self.store.rows if row["id"] == notification_id)
-        expect = self._entregar(row, outcomes, minute, available)
+        expect = self._entregar(row, outcomes, minute, available, at_ms)
         step = {"note": note, "op": "deliver", "id": notification_id, "outcomes": outcomes, "expect": expect}
+        if at_ms is not None:
+            step["at_ms"] = at_ms
         if minute is not None:
             step["local_minute"] = minute
         if available is not None:
@@ -2088,7 +2273,8 @@ class Recorrido:
         if "error" in added:
             return {"error": {"reason": added["error"], "detail": None}}
         if not added["created"]:
-            return {**added, "copies": [], "attempted": [], "deliveries": {}}
+            done = {**added, "copies": [], "attempted": [], "deliveries": {}}
+            return {**done, "dispatched": False} if self.dispatch else done
         copies = []
         for member in members or []:
             copy = self.store.add(
@@ -2097,27 +2283,133 @@ class Recorrido:
             if "error" in copy:
                 return {"error": {"reason": copy["error"], "detail": None}}
             copies.append(copy)
-        return {**added, "copies": copies, **self._entregar(draft, outcomes, minute, available)}
+        if self.dispatch:
+            return {**added, "copies": copies, "attempted": [], "deliveries": {}, "dispatched": True}
+        return {
+            **added,
+            "copies": copies,
+            **self._entregar(added["notification"], outcomes, minute, available, at_ms),
+        }
 
-    def _entregar(self, aviso: dict, outcomes: dict, minute: int | None, available: list[str] | None) -> dict:
-        """Los pasos que comparten `notify` y `deliver`: elegir los canales y entregar."""
+    def _destinos(self, aviso: dict, available: list[str] | None) -> list[str]:
         saved: dict = {}
         for (who, where, category, channel), enabled in self.prefs.cells.items():
             if who == aviso["recipient_id"] and where == aviso["scope"]:
                 saved.setdefault(category, {})[channel] = enabled
         usable = [c for c in self.channels if available is None or c in available]
-        targets = channels_for(self.policy, aviso["category"], saved, usable)
+        return channels_for(self.policy, aviso["category"], saved, usable)
+
+    def _silencio(self, aviso: dict, minute: int | None) -> bool:
         setting = self.quiet_hours.get(aviso["recipient_id"])
-        silent = setting is not None and minute is not None and in_quiet_hours(setting, minute)
+        return setting is not None and minute is not None and in_quiet_hours(setting, minute)
+
+    def _uno(self, aviso: dict, channel: str, silent: bool, outcomes: dict) -> tuple[str, bool]:
+        """El resultado de entregar por un canal que corresponde, y si se intentó."""
+        if silent and not self.policy[aviso["category"]][channel].get("urgent", False):
+            return "silenced", False
+        answer = outcomes.get(channel, "sent")
+        return (answer if answer in OUTCOMES else "failed"), True
+
+    def _anotar(self, aviso: dict, channel: str, outcome: str, attempted: bool, at_ms: int) -> None:
+        if self.log is None:
+            return
+        before = self.log.rows.get((aviso["id"], channel))
+        intentos = (0 if before is None else before["attempts"]) + (1 if attempted else 0)
+        esperas = self.retry_delays or []
+        siguiente = (
+            at_ms + esperas[intentos - 1] if outcome == "failed" and 1 <= intentos <= len(esperas) else None
+        )
+        self.log.save(
+            entrada(
+                aviso["id"],
+                channel,
+                outcome,
+                intentos,
+                at_ms,
+                siguiente,
+                recipient_id=aviso["recipient_id"],
+            )
+        )
+
+    def _entregar(
+        self,
+        aviso: dict,
+        outcomes: dict,
+        minute: int | None,
+        available: list[str] | None,
+        at_ms: int | None = None,
+    ) -> dict:
+        """Los pasos que comparten `notify` y `deliver`: elegir los canales y entregar."""
+        targets = self._destinos(aviso, available)
+        silent = self._silencio(aviso, minute)
         deliveries, attempted = {}, []
         for channel in targets:
-            if silent and not self.policy[aviso["category"]][channel].get("urgent", False):
-                deliveries[channel] = "silenced"
-                continue
-            attempted.append(channel)
-            answer = outcomes.get(channel, "sent")
-            deliveries[channel] = answer if answer in OUTCOMES else "failed"
+            outcome, tried = self._uno(aviso, channel, silent, outcomes)
+            deliveries[channel] = outcome
+            if tried:
+                attempted.append(channel)
+            if self.log is not None:
+                assert at_ms is not None
+                self._anotar(aviso, channel, outcome, tried, at_ms)
         return {"attempted": attempted, "deliveries": deliveries}
+
+    def retry(
+        self,
+        note: str,
+        now_ms: int,
+        limit: int,
+        lease_ms: int,
+        minute: int | None = None,
+        available: list[str] | None = None,
+        **outcomes: str,
+    ) -> list[dict]:
+        """`retry_due`: reintenta lo que toca en el registro."""
+        assert self.log is not None
+        due = self.log.due(now_ms, limit, now_ms + lease_ms)
+        assert isinstance(due, list)
+        results = []
+        for entry in due:
+            row = self.store.get(entry["notification_id"], entry["recipient_id"])
+            channel = entry["channel"]
+            vigente = row is not None and not Modelo.vencido(row, now_ms) and row["category"] in self.policy
+            if row is None or not vigente or channel not in self._destinos(row, available):
+                outcome, tried = "skipped", False
+            else:
+                outcome, tried = self._uno(row, channel, self._silencio(row, minute), outcomes)
+            aviso = row or {"id": entry["notification_id"], "recipient_id": entry["recipient_id"]}
+            self._anotar(aviso, channel, outcome, tried, now_ms)
+            results.append(
+                {
+                    "notification_id": entry["notification_id"],
+                    "channel": channel,
+                    "outcome": outcome,
+                    "attempted": tried,
+                }
+            )
+        step = {
+            "note": note,
+            "op": "retry",
+            "now_ms": now_ms,
+            "limit": limit,
+            "lease_ms": lease_ms,
+            "outcomes": outcomes,
+            "expect": results,
+        }
+        if minute is not None:
+            step["local_minute"] = minute
+        if available is not None:
+            step["available"] = available
+        self.steps.append(step)
+        return results
+
+    def registro(self, note: str, notification_id: str) -> list[dict]:
+        assert self.log is not None
+        got = [
+            {k: e[k] for k in ("channel", "outcome", "attempts", "last_attempt_at_ms", "next_attempt_at_ms")}
+            for e in self.log.list(notification_id)
+        ]
+        self.steps.append({"note": note, "op": "log", "id": notification_id, "expect": got})
+        return got
 
 
 RECORRIDO_POLITICA = {
@@ -2607,16 +2899,133 @@ def recorrido_vencimiento() -> dict:
     return recorrido_vector("recorrido/vencimiento", r)
 
 
+def recorrido_reintentos() -> dict:
+    r = Recorrido(RECORRIDO_POLITICA, RECORRIDO_CATALOGO, ["email", "push", "sms"], retry_delays=[1000, 5000])
+    login = {"type": "login.new", "recipient_id": "ana", "payload": {"device": "Firefox"}}
+    got = r.notify("el email falla, el sms sale", login, "n1", 10000, email="failed")
+    assert got["deliveries"] == {"email": "failed", "sms": "sent"}
+    log = r.registro("cada entrega queda anotada; lo que falló, con su próximo intento", "n1")
+    assert log[0]["next_attempt_at_ms"] == 11000 and log[1]["next_attempt_at_ms"] is None
+    assert r.retry("antes de la hora no toca nada", 10999, 10, 30000) == []
+    got = r.retry(
+        "a la hora, se reintenta sólo el canal que falló; vuelve a fallar", 11000, 10, 30000, email="throws"
+    )
+    assert got == [{"notification_id": "n1", "channel": "email", "outcome": "failed", "attempted": True}]
+    assert r.registro("segundo intento: la segunda espera", "n1")[0]["next_attempt_at_ms"] == 16000
+    assert r.retry("todavía no", 15999, 10, 30000) == []
+    assert r.retry("el tercer intento sale", 16000, 10, 30000)[0]["outcome"] == "sent"
+    assert r.registro("tres intentos y ya no toca", "n1")[0]["attempts"] == 3
+    assert r.retry("lo que salió no se reintenta", 99999, 10, 30000) == []
+
+    r.notify("otro que falla", login, "n2", 20000, email="failed", sms="failed")
+    r.retry("falla otra vez", 21000, 10, 30000, email="failed", sms="failed")
+    r.retry("y otra: se acaban las esperas", 26000, 10, 30000, email="failed", sms="failed")
+    log = r.registro("sin más esperas, queda en failed sin próximo intento", "n2")
+    assert [(e["attempts"], e["next_attempt_at_ms"]) for e in log] == [(3, None), (3, None)]
+    assert r.retry("y ya no toca", 99999, 10, 30000) == []
+
+    comment = {"type": "comment.new", "recipient_id": "ana", "payload": {"author": "Beto", "excerpt": "Hola"}}
+    r.notify("un push que falla", comment, "n3", 30000, push="failed")
+    r.save("ana apaga el push antes del reintento", [("activity", "push", False)])
+    got = r.retry("el canal ya no corresponde: skipped, sin intentar", 31000, 10, 30000)
+    assert got == [{"notification_id": "n3", "channel": "push", "outcome": "skipped", "attempted": False}]
+    assert r.registro("skipped es final", "n3")[0]["attempts"] == 1
+
+    r.save("ana vuelve a encender el push", [("activity", "push", None)])
+    r.notify("otro push que falla", comment, "n4", 40000, push="failed")
+    r.quiet("ana se va a dormir", horario("00:00", "23:59", timezone="UTC"))
+    got = r.retry("un reintento en no molestar queda silenciado", 41000, 10, 30000, minute=600)
+    assert got[0]["outcome"] == "silenced" and not got[0]["attempted"]
+    assert r.registro("y no vuelve a tocar", "n4")[0]["next_attempt_at_ms"] is None
+    r.quiet("ana sin horario", horario(enabled=False))
+
+    r.notify("dos que fallan a la vez", login, "n5", 50000, email="failed", sms="failed")
+    first = r.retry("de a uno por tanda", 51000, 1, 30000, email="failed")
+    assert [(x["notification_id"], x["channel"]) for x in first] == [("n5", "email")]
+    second = r.retry("la tanda siguiente toma el otro", 51000, 1, 30000)
+    assert [(x["notification_id"], x["channel"]) for x in second] == [("n5", "sms")]
+    assert r.retry("el reintento que falló no toca hasta su nueva hora", 51000, 10, 30000) == []
+
+    r.deliver("entregar a mano también anota, y suma un intento", "n5", at_ms=52000, email="failed")
+    log = r.registro("deliver pisa la entrada con un intento más", "n5")
+    assert log[0]["attempts"] == 3 and log[0]["next_attempt_at_ms"] is None
+    return recorrido_vector("recorrido/reintentos", r)
+
+
+RECORRIDO_CATALOGO_VENCE_PRONTO = {
+    **RECORRIDO_CATALOGO,
+    "code.sent": {"category": "security", "title": "Tu código es {code}", "ttl_seconds": 1},
+}
+
+
+def recorrido_reintentos_bordes() -> dict:
+    r = Recorrido(
+        RECORRIDO_POLITICA, RECORRIDO_CATALOGO_VENCE_PRONTO, ["email", "sms"], retry_delays=[500, 5000]
+    )
+    code = {"type": "code.sent", "recipient_id": "ana", "payload": {"code": "1"}}
+    r.notify("un código que falla y vence en un segundo", code, "n1", 1000, email="failed")
+    assert (
+        r.retry("se reintenta antes de que venza", 1500, 10, 1000, email="failed")[0]["outcome"] == "failed"
+    )
+    got = r.retry("vencido el aviso, no se reintenta", 6500, 10, 1000)
+    assert got[0] == {"notification_id": "n1", "channel": "email", "outcome": "skipped", "attempted": False}
+    r.notify("sin esperas disponibles, igual se anota", code, "n2", 7000, email="sent")
+    assert r.registro("lo que salió queda anotado", "n2")[0]["outcome"] == "sent"
+    return recorrido_vector("recorrido/reintentos-bordes", r)
+
+
+def recorrido_sin_esperas() -> dict:
+    r = Recorrido(RECORRIDO_POLITICA, RECORRIDO_CATALOGO, ["email", "sms"], retry_delays=[])
+    login = {"type": "login.new", "recipient_id": "ana", "payload": {"device": "Firefox"}}
+    r.notify("con registro y sin esperas, lo que falla se anota", login, "n1", 1000, email="failed")
+    assert r.registro("queda failed sin próximo intento", "n1")[0]["next_attempt_at_ms"] is None
+    assert r.retry("y no se reintenta", 99999, 10, 1000) == []
+    return recorrido_vector("recorrido/sin-esperas", r)
+
+
+def recorrido_despacho() -> dict:
+    r = Recorrido(RECORRIDO_POLITICA, RECORRIDO_CATALOGO_GRUPOS, ["email", "push", "sms"], dispatch=True)
+    comment = {
+        "type": "comment.new",
+        "recipient_id": "ana",
+        "payload": {"author": "Beto", "excerpt": "Hola"},
+        "dedupe_key": "c-1",
+    }
+    got = r.notify("con despacho, se guarda y no se entrega", comment, "n1", 1000)
+    assert got["created"] and got["dispatched"] and got["deliveries"] == {}
+    got = r.notify("un repetido no se despacha", comment, "n2", 2000)
+    assert not got["created"] and not got["dispatched"]
+    report = {"type": "report.ready", "recipient_id": "equipo", "payload": {"name": "Marzo"}}
+    got = r.notify(
+        "un aviso de grupo se despacha una vez, con sus copias guardadas",
+        report,
+        "n3",
+        3000,
+        members=[{"recipient_id": "ana", "id": "c1"}],
+    )
+    assert got["dispatched"] and len(got["copies"]) == 1
+    assert "dispatched" not in r.notify(
+        "un evento rechazado no llega a despacharse", {"type": "nope"}, "n4", 4000
+    )
+    got = r.deliver("después, quien integra entrega lo despachado", "n1")
+    assert got["deliveries"] == {"push": "sent"}
+    return recorrido_vector("recorrido/despacho", r)
+
+
 def recorrido_vector(vector_id: str, r: Recorrido) -> dict:
-    return {
+    out = {
         "spec": SPEC,
         "id": vector_id,
         "kind": "recorrido",
         "policy": r.policy,
         "catalog": r.catalog,
         "channels": r.channels,
-        "steps": r.steps,
     }
+    if r.retry_delays is not None:
+        out["retry_delays_ms"] = r.retry_delays
+    if r.dispatch:
+        out["dispatch"] = True
+    return {**out, "steps": r.steps}
 
 
 def canales_configurados() -> dict:
@@ -3296,7 +3705,8 @@ def vector(vector_id: str, kind: str, cases: list, policy: dict | None = None) -
     out: dict = {"spec": SPEC, "id": vector_id, "kind": kind}
     if policy is not None:
         out["policy"] = policy
-    out["steps" if kind in ("bandeja", "preferencias-guardadas", "silencio-guardado") else "cases"] = cases
+    secuencias = ("bandeja", "preferencias-guardadas", "silencio-guardado", "registro")
+    out["steps" if kind in secuencias else "cases"] = cases
     return out
 
 
@@ -3323,9 +3733,12 @@ ALL = [
     bandeja_personas,
     bandeja_vencimiento,
     bandeja_borrar,
+    bandeja_leer_uno,
     guardadas_basico,
     guardadas_aislamiento,
     guardadas_restablecer,
+    registro_basico,
+    registro_reclamos,
     recorrido_basico,
     recorrido_fallas,
     recorrido_duplicados,
@@ -3339,6 +3752,10 @@ ALL = [
     recorrido_grupos,
     recorrido_miembros,
     recorrido_vencimiento,
+    recorrido_reintentos,
+    recorrido_reintentos_bordes,
+    recorrido_sin_esperas,
+    recorrido_despacho,
     canales_configurados,
     silencio_validacion,
     silencio_horario,

@@ -8,8 +8,10 @@ El núcleo no conoce la base, el canal ni la superficie que muestra la bandeja.
   `spec/vectors/silencio-guardado/`, y `campanita.conformance` las corre contra
   cualquier adaptador.
 - `DeliveryChannel` se usa en el recorrido completo, que está especificado
-  (`spec/vectors/recorrido/`). Los canales incluidos son email y Slack
+  (`spec/vectors/recorrido/`). Los canales incluidos son email, Slack y push
   (`campanita.channels`).
+- `DeliveryLogStore` es el registro de entregas, también especificado
+  (`spec/vectors/registro/`).
 """
 
 from __future__ import annotations
@@ -71,6 +73,10 @@ class NotificationStore(Protocol):
     ) -> int:
         """Marca lo creado antes de `before`, para no tocar lo que llegó después
         de lo que la persona vio. Devuelve cuántos cambió."""
+        ...
+
+    async def get(self, id: str, recipient_id: str) -> Notification | None:
+        """El aviso con ese `id`, si es de esa persona. No mira el vencimiento."""
         ...
 
     async def delete(self, id: str, recipient_id: str) -> bool:
@@ -157,3 +163,43 @@ class DeliveryChannel(Protocol):
         ...
 
     async def send(self, notification: Notification) -> DeliveryResult: ...
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryEntry:
+    """Qué pasó con la entrega de un aviso por un canal. Hay una por par."""
+
+    notification_id: str
+    recipient_id: str
+    channel: str
+    #: El último resultado. Sólo `failed` se reintenta.
+    outcome: DeliveryOutcome
+    #: Cuántas veces se llamó al canal.
+    attempts: int
+    last_attempt_at: datetime
+    #: Cuándo toca reintentar. `None`: no hay reintento.
+    next_attempt_at: datetime | None = None
+    provider_message_id: str | None = None
+    error: str | None = None
+
+
+class DeliveryLogStore(Protocol):
+    """El registro de entregas, sobre cualquier base."""
+
+    async def save(self, entry: DeliveryEntry) -> None:
+        """Guarda la entrada y reemplaza la del mismo aviso y canal. Libera su reclamo."""
+        ...
+
+    async def list_entries(self, notification_id: str) -> Sequence[DeliveryEntry]:
+        """Las entradas de un aviso, por canal."""
+        ...
+
+    async def due(self, *, now: datetime, limit: int, claim_until: datetime) -> Sequence[DeliveryEntry]:
+        """Reclama hasta `limit` entradas que tocan en `now` y las devuelve.
+
+        Tocan las `failed` con `next_attempt_at` no posterior a `now` y sin un
+        reclamo vigente. Quedan reclamadas hasta `claim_until`. Reclamar es
+        atómico: dos procesos a la vez no reciben la misma. Lanza
+        `StoreError("invalid_limit")`.
+        """
+        ...

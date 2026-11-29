@@ -12,6 +12,7 @@
  * `postgresSchema()` a una migración.
  */
 import {
+  byCodePoint,
   checkCap,
   checkLimit,
   StoreError,
@@ -23,7 +24,14 @@ import {
 } from '../core/inbox.js';
 import type { QuietHours } from '../core/quiet.js';
 import type { Change, Draft, Overrides } from '../core/types.js';
-import type { NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
+import type {
+  DeliveryEntry,
+  DeliveryLogStore,
+  DeliveryOutcome,
+  NotificationStore,
+  PreferenceStore,
+  QuietHoursStore,
+} from '../ports.js';
 
 /**
  * Lo que los almacenes usan de una conexión a Postgres. El `Pool` y el `Client`
@@ -64,6 +72,7 @@ const TABLE = /^[A-Za-z_][A-Za-z0-9_]{0,55}$/;
 const NOTIFICATIONS = 'campanita_notifications';
 const PREFERENCES = 'campanita_preferences';
 const QUIET_HOURS = 'campanita_quiet_hours';
+const DELIVERIES = 'campanita_deliveries';
 const COLUMNS =
   'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms, expires_at_ms';
 
@@ -100,8 +109,10 @@ export function postgresSchema(
     notifications?: string;
     preferences?: string;
     quietHours?: string;
+    deliveries?: string;
   } = {},
 ): string[] {
+  const d = checkTable(tables.deliveries ?? DELIVERIES);
   const n = checkTable(tables.notifications ?? NOTIFICATIONS);
   const p = checkTable(tables.preferences ?? PREFERENCES);
   const q = checkTable(tables.quietHours ?? QUIET_HOURS);
@@ -144,6 +155,20 @@ export function postgresSchema(
   end_time     TEXT NOT NULL,
   timezone     TEXT NOT NULL
 )`,
+    `CREATE TABLE IF NOT EXISTS ${d} (
+  notification_id     TEXT COLLATE "C" NOT NULL,
+  channel             TEXT COLLATE "C" NOT NULL,
+  recipient_id        TEXT NOT NULL,
+  outcome             TEXT NOT NULL,
+  attempts            INTEGER NOT NULL,
+  last_attempt_at_ms  BIGINT NOT NULL,
+  next_attempt_at_ms  BIGINT,
+  provider_message_id TEXT,
+  error               TEXT,
+  claimed_until_ms    BIGINT,
+  PRIMARY KEY (notification_id, channel)
+)`,
+    `CREATE INDEX IF NOT EXISTS ${d}_due ON ${d} (next_attempt_at_ms) WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL`,
   ];
 }
 
@@ -325,6 +350,15 @@ AND (expires_at_ms IS NULL OR expires_at_ms > $1)`,
     return changed(updated);
   }
 
+  async get(id: string, recipientId: string): Promise<Notification | null> {
+    const found = await this.#db.query(`SELECT ${COLUMNS} FROM ${this.#table} WHERE id = $1 AND recipient_id = $2`, [
+      id,
+      recipientId,
+    ]);
+    const row = found.rows[0] as Row | undefined;
+    return row === undefined ? null : fromRow(row);
+  }
+
   async delete(id: string, recipientId: string): Promise<boolean> {
     const deleted = await this.#db.query(`DELETE FROM ${this.#table} WHERE id = $1 AND recipient_id = $2`, [
       id,
@@ -453,5 +487,104 @@ export class PostgresQuietHoursStore implements QuietHoursStore {
 ON CONFLICT (recipient_id) DO UPDATE SET enabled = excluded.enabled, start_time = excluded.start_time, end_time = excluded.end_time, timezone = excluded.timezone`,
       [recipientId, quietHours.enabled, quietHours.start, quietHours.end, quietHours.timezone],
     );
+  }
+}
+
+const ENTRY_COLUMNS =
+  'notification_id, recipient_id, channel, outcome, attempts, last_attempt_at_ms, next_attempt_at_ms, provider_message_id, error';
+
+interface EntryRow {
+  notification_id: string;
+  recipient_id: string;
+  channel: string;
+  outcome: string;
+  attempts: number | string;
+  last_attempt_at_ms: string | number | bigint;
+  next_attempt_at_ms: string | number | bigint | null;
+  provider_message_id: string | null;
+  error: string | null;
+}
+
+function fromEntryRow(row: EntryRow): DeliveryEntry {
+  return {
+    notificationId: row.notification_id,
+    recipientId: row.recipient_id,
+    channel: row.channel,
+    outcome: row.outcome as DeliveryOutcome,
+    attempts: Number(row.attempts),
+    lastAttemptAt: new Date(Number(row.last_attempt_at_ms)),
+    nextAttemptAt: row.next_attempt_at_ms === null ? null : new Date(Number(row.next_attempt_at_ms)),
+    providerMessageId: row.provider_message_id,
+    error: row.error,
+  };
+}
+
+/** El registro de entregas, sobre Postgres. */
+export class PostgresDeliveryLog implements DeliveryLogStore {
+  readonly #db: PostgresLike;
+  readonly #table: string;
+
+  constructor(db: PostgresLike, options: { table?: string } = {}) {
+    this.#db = db;
+    this.#table = checkTable(options.table ?? DELIVERIES);
+  }
+
+  /** Crea la tabla y el índice si no existen. */
+  async createSchema(): Promise<void> {
+    await runAll(this.#db, postgresSchema({ deliveries: this.#table }).slice(7, 9));
+  }
+
+  async save(entry: DeliveryEntry): Promise<void> {
+    // Guardar reemplaza la entrada y libera el reclamo.
+    await this.#db.query(
+      `INSERT INTO ${this.#table} (${ENTRY_COLUMNS}, claimed_until_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL)
+ON CONFLICT (notification_id, channel) DO UPDATE SET recipient_id = excluded.recipient_id, outcome = excluded.outcome,
+attempts = excluded.attempts, last_attempt_at_ms = excluded.last_attempt_at_ms,
+next_attempt_at_ms = excluded.next_attempt_at_ms, provider_message_id = excluded.provider_message_id,
+error = excluded.error, claimed_until_ms = NULL`,
+      [
+        entry.notificationId,
+        entry.recipientId,
+        entry.channel,
+        entry.outcome,
+        entry.attempts,
+        toMs(entry.lastAttemptAt),
+        entry.nextAttemptAt === null ? null : toMs(entry.nextAttemptAt),
+        entry.providerMessageId,
+        entry.error,
+      ],
+    );
+  }
+
+  async list(notificationId: string): Promise<DeliveryEntry[]> {
+    const found = await this.#db.query(
+      `SELECT ${ENTRY_COLUMNS} FROM ${this.#table} WHERE notification_id = $1 ORDER BY channel`,
+      [notificationId],
+    );
+    return (found.rows as EntryRow[]).map(fromEntryRow);
+  }
+
+  async due(options: { now: Date; limit: number; claimUntil: Date }): Promise<DeliveryEntry[]> {
+    const limit = checkLimit(options.limit);
+    const at = toMs(options.now);
+    // Una sola sentencia: elige y reclama. `SKIP LOCKED` hace que dos procesos
+    // a la vez se repartan las entradas en lugar de esperarse.
+    const found = await this.#db.query(
+      `UPDATE ${this.#table} SET claimed_until_ms = $1 WHERE (notification_id, channel) IN (
+SELECT notification_id, channel FROM ${this.#table}
+WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL AND next_attempt_at_ms <= $2
+AND (claimed_until_ms IS NULL OR claimed_until_ms <= $2)
+ORDER BY next_attempt_at_ms, notification_id, channel LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING ${ENTRY_COLUMNS}`,
+      [toMs(options.claimUntil), at, limit],
+    );
+    // RETURNING no garantiza un orden.
+    return (found.rows as EntryRow[])
+      .map(fromEntryRow)
+      .sort(
+        (a, b) =>
+          a.nextAttemptAt!.getTime() - b.nextAttemptAt!.getTime() ||
+          byCodePoint(a.notificationId, b.notificationId) ||
+          byCodePoint(a.channel, b.channel),
+      );
   }
 }

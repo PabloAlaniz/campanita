@@ -102,6 +102,7 @@ it('todos los tipos de vector tienen quien los corra', () => {
     'preferencias-guardadas',
     'recorrido',
     'recorrido-canales',
+    'registro',
     'silencio',
     'silencio-guardado',
     'silencio-validacion',
@@ -120,6 +121,7 @@ for (const vector of vectors) {
       'email-mensaje',
       'email-direcciones',
       'silencio-guardado',
+      'registro',
       'http',
     ].includes(vector.kind)
   ) {

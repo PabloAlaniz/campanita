@@ -1,0 +1,265 @@
+{
+ "spec": "0",
+ "id": "recorrido/despacho",
+ "kind": "recorrido",
+ "policy": {
+  "security": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": true,
+    "locked": true
+   },
+   "sms": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "activity": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": false
+   },
+   "push": {
+    "default": true
+   },
+   "sms": {
+    "default": false
+   }
+  },
+  "digest": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": true
+   }
+  },
+  "quiet": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  }
+ },
+ "catalog": {
+  "login.new": {
+   "category": "security",
+   "title": "Nuevo inicio de sesión desde {device}"
+  },
+  "comment.new": {
+   "category": "activity",
+   "title": "{author} comentó",
+   "body": "{excerpt}"
+  },
+  "digest.weekly": {
+   "category": "digest",
+   "title": "Tu resumen de la semana"
+  },
+  "note.saved": {
+   "category": "quiet",
+   "title": "Nota guardada"
+  },
+  "report.ready": {
+   "category": "digest",
+   "title": "Informe listo: {name}",
+   "audience": "group"
+  },
+  "report.mine": {
+   "category": "digest",
+   "title": "Tu informe está listo: {name}",
+   "audience": "person"
+  }
+ },
+ "channels": [
+  "email",
+  "push",
+  "sms"
+ ],
+ "dispatch": true,
+ "steps": [
+  {
+   "note": "con despacho, se guarda y no se entrega",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    },
+    "dedupe_key": "c-1"
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": "c-1",
+     "created_at_ms": 1000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [],
+    "deliveries": {},
+    "dispatched": true
+   }
+  },
+  {
+   "note": "un repetido no se despacha",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    },
+    "dedupe_key": "c-1"
+   },
+   "id": "n2",
+   "at_ms": 2000,
+   "outcomes": {},
+   "expect": {
+    "created": false,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": "c-1",
+     "created_at_ms": 1000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [],
+    "deliveries": {},
+    "dispatched": false
+   }
+  },
+  {
+   "note": "un aviso de grupo se despacha una vez, con sus copias guardadas",
+   "op": "notify",
+   "event": {
+    "type": "report.ready",
+    "recipient_id": "equipo",
+    "payload": {
+     "name": "Marzo"
+    }
+   },
+   "id": "n3",
+   "at_ms": 3000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n3",
+     "recipient_id": "equipo",
+     "type": "report.ready",
+     "category": "digest",
+     "title": "Informe listo: Marzo",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "name": "Marzo"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 3000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [
+     {
+      "created": true,
+      "notification": {
+       "id": "c1",
+       "recipient_id": "ana",
+       "type": "report.ready",
+       "category": "digest",
+       "title": "Informe listo: Marzo",
+       "body": null,
+       "action_url": null,
+       "payload": {
+        "name": "Marzo"
+       },
+       "scope": null,
+       "dedupe_key": null,
+       "created_at_ms": 3000,
+       "expires_at_ms": null,
+       "read_at_ms": null
+      }
+     }
+    ],
+    "attempted": [],
+    "deliveries": {},
+    "dispatched": true
+   },
+   "members": [
+    {
+     "recipient_id": "ana",
+     "id": "c1"
+    }
+   ]
+  },
+  {
+   "note": "un evento rechazado no llega a despacharse",
+   "op": "notify",
+   "event": {
+    "type": "nope"
+   },
+   "id": "n4",
+   "at_ms": 4000,
+   "outcomes": {},
+   "expect": {
+    "error": {
+     "reason": "unknown_type",
+     "detail": "nope"
+    }
+   }
+  },
+  {
+   "note": "después, quien integra entrega lo despachado",
+   "op": "deliver",
+   "id": "n1",
+   "outcomes": {},
+   "expect": {
+    "attempted": [
+     "push"
+    ],
+    "deliveries": {
+     "push": "sent"
+    }
+   }
+  }
+ ]
+}

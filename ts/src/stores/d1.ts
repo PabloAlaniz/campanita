@@ -8,6 +8,7 @@
  * `d1Schema()` a una migración.
  */
 import {
+  byCodePoint,
   checkCap,
   checkLimit,
   StoreError,
@@ -19,7 +20,14 @@ import {
 } from '../core/inbox.js';
 import type { QuietHours } from '../core/quiet.js';
 import type { Change, Draft, Overrides } from '../core/types.js';
-import type { NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
+import type {
+  DeliveryEntry,
+  DeliveryLogStore,
+  DeliveryOutcome,
+  NotificationStore,
+  PreferenceStore,
+  QuietHoursStore,
+} from '../ports.js';
 
 /** Lo que los almacenes usan de una sentencia preparada de D1. */
 export interface D1StatementLike {
@@ -39,6 +47,7 @@ const TABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const NOTIFICATIONS = 'campanita_notifications';
 const PREFERENCES = 'campanita_preferences';
 const QUIET_HOURS = 'campanita_quiet_hours';
+const DELIVERIES = 'campanita_deliveries';
 const COLUMNS =
   'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms, expires_at_ms';
 
@@ -57,8 +66,10 @@ export function d1Schema(
     notifications?: string;
     preferences?: string;
     quietHours?: string;
+    deliveries?: string;
   } = {},
 ): string[] {
+  const d = checkTable(tables.deliveries ?? DELIVERIES);
   const n = checkTable(tables.notifications ?? NOTIFICATIONS);
   const p = checkTable(tables.preferences ?? PREFERENCES);
   const q = checkTable(tables.quietHours ?? QUIET_HOURS);
@@ -99,6 +110,20 @@ export function d1Schema(
   end_time     TEXT NOT NULL,
   timezone     TEXT NOT NULL
 ) WITHOUT ROWID`,
+    `CREATE TABLE IF NOT EXISTS ${d} (
+  notification_id     TEXT NOT NULL,
+  channel             TEXT NOT NULL,
+  recipient_id        TEXT NOT NULL,
+  outcome             TEXT NOT NULL,
+  attempts            INTEGER NOT NULL,
+  last_attempt_at_ms  INTEGER NOT NULL,
+  next_attempt_at_ms  INTEGER,
+  provider_message_id TEXT,
+  error               TEXT,
+  claimed_until_ms    INTEGER,
+  PRIMARY KEY (notification_id, channel)
+) WITHOUT ROWID`,
+    `CREATE INDEX IF NOT EXISTS ${d}_due ON ${d} (next_attempt_at_ms) WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL`,
   ];
 }
 
@@ -307,6 +332,15 @@ AND (expires_at_ms IS NULL OR expires_at_ms > ?)`,
     return updated.meta.changes ?? 0;
   }
 
+  async get(id: string, recipientId: string): Promise<Notification | null> {
+    const found = await this.#db
+      .prepare(`SELECT ${COLUMNS} FROM ${this.#table} WHERE id = ? AND recipient_id = ?`)
+      .bind(id, recipientId)
+      .all<Row>();
+    const row = found.results[0];
+    return row === undefined ? null : fromRow(row);
+  }
+
   async delete(id: string, recipientId: string): Promise<boolean> {
     const deleted = await this.#db
       .prepare(`DELETE FROM ${this.#table} WHERE id = ? AND recipient_id = ?`)
@@ -432,5 +466,106 @@ ON CONFLICT (recipient_id) DO UPDATE SET enabled = excluded.enabled, start_time 
       )
       .bind(recipientId, quietHours.enabled ? 1 : 0, quietHours.start, quietHours.end, quietHours.timezone)
       .run();
+  }
+}
+
+const ENTRY_COLUMNS =
+  'notification_id, recipient_id, channel, outcome, attempts, last_attempt_at_ms, next_attempt_at_ms, provider_message_id, error';
+
+interface EntryRow {
+  notification_id: string;
+  recipient_id: string;
+  channel: string;
+  outcome: string;
+  attempts: number;
+  last_attempt_at_ms: number;
+  next_attempt_at_ms: number | null;
+  provider_message_id: string | null;
+  error: string | null;
+}
+
+function fromEntryRow(row: EntryRow): DeliveryEntry {
+  return {
+    notificationId: row.notification_id,
+    recipientId: row.recipient_id,
+    channel: row.channel,
+    outcome: row.outcome as DeliveryOutcome,
+    attempts: row.attempts,
+    lastAttemptAt: new Date(row.last_attempt_at_ms),
+    nextAttemptAt: row.next_attempt_at_ms === null ? null : new Date(row.next_attempt_at_ms),
+    providerMessageId: row.provider_message_id,
+    error: row.error,
+  };
+}
+
+/** El orden de `due`: por próximo intento, después aviso y canal, por punto de código. */
+function byDue(a: DeliveryEntry, b: DeliveryEntry): number {
+  return (
+    a.nextAttemptAt!.getTime() - b.nextAttemptAt!.getTime() ||
+    byCodePoint(a.notificationId, b.notificationId) ||
+    byCodePoint(a.channel, b.channel)
+  );
+}
+
+/** El registro de entregas, sobre D1. */
+export class D1DeliveryLog implements DeliveryLogStore {
+  readonly #db: D1Like;
+  readonly #table: string;
+
+  constructor(db: D1Like, options: { table?: string } = {}) {
+    this.#db = db;
+    this.#table = checkTable(options.table ?? DELIVERIES);
+  }
+
+  /** Crea la tabla y el índice si no existen. */
+  async createSchema(): Promise<void> {
+    const statements = d1Schema({ deliveries: this.#table }).slice(6, 8);
+    await this.#db.batch(statements.map((sql) => this.#db.prepare(sql)));
+  }
+
+  async save(entry: DeliveryEntry): Promise<void> {
+    // Reemplazar la fila entera también borra el reclamo.
+    await this.#db
+      .prepare(
+        `INSERT OR REPLACE INTO ${this.#table} (${ENTRY_COLUMNS}, claimed_until_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      )
+      .bind(
+        entry.notificationId,
+        entry.recipientId,
+        entry.channel,
+        entry.outcome,
+        entry.attempts,
+        toMs(entry.lastAttemptAt),
+        entry.nextAttemptAt === null ? null : toMs(entry.nextAttemptAt),
+        entry.providerMessageId,
+        entry.error,
+      )
+      .run();
+  }
+
+  async list(notificationId: string): Promise<DeliveryEntry[]> {
+    const found = await this.#db
+      .prepare(`SELECT ${ENTRY_COLUMNS} FROM ${this.#table} WHERE notification_id = ? ORDER BY channel`)
+      .bind(notificationId)
+      .all<EntryRow>();
+    return found.results.map(fromEntryRow);
+  }
+
+  async due(options: { now: Date; limit: number; claimUntil: Date }): Promise<DeliveryEntry[]> {
+    const limit = checkLimit(options.limit);
+    const at = toMs(options.now);
+    // Una sola sentencia: elige y reclama, así dos procesos no reciben la misma.
+    const found = await this.#db
+      .prepare(
+        `UPDATE ${this.#table} SET claimed_until_ms = ? WHERE (notification_id, channel) IN (
+SELECT notification_id, channel FROM ${this.#table}
+WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL AND next_attempt_at_ms <= ?
+AND (claimed_until_ms IS NULL OR claimed_until_ms <= ?)
+ORDER BY next_attempt_at_ms, notification_id, channel LIMIT ?) RETURNING ${ENTRY_COLUMNS}`,
+      )
+      .bind(toMs(options.claimUntil), at, at, limit)
+      .all<EntryRow>();
+    // RETURNING no garantiza un orden.
+    return found.results.map(fromEntryRow).sort(byDue);
   }
 }

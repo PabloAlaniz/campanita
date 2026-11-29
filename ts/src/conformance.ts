@@ -7,8 +7,9 @@
  *     const vector = JSON.parse(readFileSync('spec/vectors/bandeja/basico.json', 'utf8'));
  *     await runStoreVector(vector, () => new MiAlmacen(...));
  *
- * `runPreferenceVector` hace lo mismo con `spec/vectors/preferencias-guardadas/`, y
- * `runQuietHoursVector` con `spec/vectors/silencio-guardado/`.
+ * `runPreferenceVector` hace lo mismo con `spec/vectors/preferencias-guardadas/`,
+ * `runQuietHoursVector` con `spec/vectors/silencio-guardado/` y
+ * `runDeliveryLogVector` con `spec/vectors/registro/`.
  *
  * Cada vector necesita un almacén vacío.
  */
@@ -16,7 +17,14 @@ import { StoreError, type Notification } from './core/inbox.js';
 import { parsePolicy } from './core/policy.js';
 import type { Change, Draft, Policy } from './core/types.js';
 import { parseQuietHours, type QuietHours } from './core/quiet.js';
-import type { NotificationStore, PreferenceStore, QuietHoursStore } from './ports.js';
+import type {
+  DeliveryEntry,
+  DeliveryLogStore,
+  DeliveryOutcome,
+  NotificationStore,
+  PreferenceStore,
+  QuietHoursStore,
+} from './ports.js';
 
 type Wire = Record<string, unknown>;
 
@@ -213,6 +221,10 @@ async function run(store: NotificationStore, step: Wire): Promise<unknown> {
         scope: step['scope'] as string | null,
         category: step['category'] as string | null,
       });
+    case 'get': {
+      const found = await store.get(text('id'), text('recipient_id'));
+      return found === null ? null : notificationToWire(found);
+    }
     case 'delete':
       return store.delete(text('id'), text('recipient_id'));
     case 'purge':
@@ -328,4 +340,82 @@ export async function runHttpVector(
 export function recipientFromVectorRequest(request: Request): string | null {
   const raw = request.headers.get('x-recipient');
   return raw === null ? null : (JSON.parse(raw) as string | null);
+}
+
+/** Una entrada del registro con los nombres y las fechas que usan los vectores. */
+export function entryToWire(entry: DeliveryEntry): Wire {
+  return {
+    notification_id: entry.notificationId,
+    recipient_id: entry.recipientId,
+    channel: entry.channel,
+    outcome: entry.outcome,
+    attempts: entry.attempts,
+    last_attempt_at_ms: entry.lastAttemptAt.getTime(),
+    next_attempt_at_ms: entry.nextAttemptAt === null ? null : entry.nextAttemptAt.getTime(),
+    provider_message_id: entry.providerMessageId,
+    error: entry.error,
+  };
+}
+
+function entryFromWire(wire: Wire): DeliveryEntry {
+  const next = wire['next_attempt_at_ms'] as number | null;
+  return {
+    notificationId: wire['notification_id'] as string,
+    recipientId: wire['recipient_id'] as string,
+    channel: wire['channel'] as string,
+    outcome: wire['outcome'] as DeliveryOutcome,
+    attempts: wire['attempts'] as number,
+    lastAttemptAt: new Date(wire['last_attempt_at_ms'] as number),
+    nextAttemptAt: next === null ? null : new Date(next),
+    providerMessageId: wire['provider_message_id'] as string | null,
+    error: wire['error'] as string | null,
+  };
+}
+
+/**
+ * Corre un vector de tipo `registro`. Lanza un `Error` en el primer paso que no
+ * coincide, diciendo cuál.
+ */
+export async function runDeliveryLogVector(
+  vector: {
+    readonly id: string;
+    readonly kind: string;
+    readonly steps: readonly Wire[];
+  },
+  makeStore: () => DeliveryLogStore | Promise<DeliveryLogStore>,
+): Promise<void> {
+  if (vector.kind !== 'registro') {
+    throw new TypeError('runDeliveryLogVector sólo corre vectores de tipo `registro`');
+  }
+  const store = await makeStore();
+  for (const [index, step] of vector.steps.entries()) {
+    let got: unknown;
+    try {
+      if (step['op'] === 'save') {
+        await store.save(entryFromWire(step['entry'] as Wire));
+        got = null;
+      } else if (step['op'] === 'list') {
+        got = (await store.list(step['notification_id'] as string)).map(entryToWire);
+      } else if (step['op'] === 'due') {
+        const found = await store.due({
+          now: new Date(step['now_ms'] as number),
+          limit: step['limit'] as number,
+          claimUntil: new Date(step['claim_until_ms'] as number),
+        });
+        got = found.map(entryToWire);
+      } else {
+        throw new TypeError(`operación desconocida: ${String(step['op'])}`);
+      }
+    } catch (error) {
+      if (!(error instanceof StoreError)) throw error;
+      got = { error: error.reason };
+    }
+    if (!sameJson(got, step['expect'])) {
+      throw new Error(
+        `${vector.id} paso ${index} (${String(step['note'])}), operación \`${String(step['op'])}\`:\n` +
+          `  se esperaba: ${JSON.stringify(step['expect'])}\n` +
+          `  se obtuvo:   ${JSON.stringify(got)}`,
+      );
+    }
+  }
 }

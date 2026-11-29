@@ -1,0 +1,177 @@
+{
+ "spec": "0",
+ "id": "bandeja/leer-uno",
+ "kind": "bandeja",
+ "steps": [
+  {
+   "note": "uno",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "expires_at_ms": 2000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 1000,
+     "expires_at_ms": 2000,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "de beto",
+   "op": "add",
+   "draft": {
+    "recipient_id": "beto",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null
+   },
+   "id": "b1",
+   "at_ms": 1000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "b1",
+     "recipient_id": "beto",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 1000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "se lee por id y persona",
+   "op": "get",
+   "id": "n1",
+   "recipient_id": "ana",
+   "expect": {
+    "id": "n1",
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "created_at_ms": 1000,
+    "expires_at_ms": 2000,
+    "read_at_ms": null
+   }
+  },
+  {
+   "note": "aunque esté vencido: no mira el vencimiento",
+   "op": "get",
+   "id": "n1",
+   "recipient_id": "ana",
+   "expect": {
+    "id": "n1",
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "created_at_ms": 1000,
+    "expires_at_ms": 2000,
+    "read_at_ms": null
+   }
+  },
+  {
+   "note": "lo de otra persona no",
+   "op": "get",
+   "id": "b1",
+   "recipient_id": "ana",
+   "expect": null
+  },
+  {
+   "note": "uno que no existe",
+   "op": "get",
+   "id": "zz",
+   "recipient_id": "ana",
+   "expect": null
+  },
+  {
+   "note": "leído",
+   "op": "mark_read",
+   "id": "n1",
+   "recipient_id": "ana",
+   "at_ms": 1500,
+   "expect": true
+  },
+  {
+   "note": "se ve con su lectura",
+   "op": "get",
+   "id": "n1",
+   "recipient_id": "ana",
+   "expect": {
+    "id": "n1",
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "created_at_ms": 1000,
+    "expires_at_ms": 2000,
+    "read_at_ms": 1500
+   }
+  },
+  {
+   "note": "borrado",
+   "op": "delete",
+   "id": "n1",
+   "recipient_id": "ana",
+   "expect": true
+  },
+  {
+   "note": "ya no está",
+   "op": "get",
+   "id": "n1",
+   "recipient_id": "ana",
+   "expect": null
+  }
+ ]
+}

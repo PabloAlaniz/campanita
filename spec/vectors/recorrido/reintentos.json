@@ -1,0 +1,708 @@
+{
+ "spec": "0",
+ "id": "recorrido/reintentos",
+ "kind": "recorrido",
+ "policy": {
+  "security": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": true,
+    "locked": true
+   },
+   "sms": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "activity": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": false
+   },
+   "push": {
+    "default": true
+   },
+   "sms": {
+    "default": false
+   }
+  },
+  "digest": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": true
+   }
+  },
+  "quiet": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  }
+ },
+ "catalog": {
+  "login.new": {
+   "category": "security",
+   "title": "Nuevo inicio de sesión desde {device}"
+  },
+  "comment.new": {
+   "category": "activity",
+   "title": "{author} comentó",
+   "body": "{excerpt}"
+  },
+  "digest.weekly": {
+   "category": "digest",
+   "title": "Tu resumen de la semana"
+  },
+  "note.saved": {
+   "category": "quiet",
+   "title": "Nota guardada"
+  }
+ },
+ "channels": [
+  "email",
+  "push",
+  "sms"
+ ],
+ "retry_delays_ms": [
+  1000,
+  5000
+ ],
+ "steps": [
+  {
+   "note": "el email falla, el sms sale",
+   "op": "notify",
+   "event": {
+    "type": "login.new",
+    "recipient_id": "ana",
+    "payload": {
+     "device": "Firefox"
+    }
+   },
+   "id": "n1",
+   "at_ms": 10000,
+   "outcomes": {
+    "email": "failed"
+   },
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "login.new",
+     "category": "security",
+     "title": "Nuevo inicio de sesión desde Firefox",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "device": "Firefox"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 10000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "email",
+     "sms"
+    ],
+    "deliveries": {
+     "email": "failed",
+     "sms": "sent"
+    }
+   }
+  },
+  {
+   "note": "cada entrega queda anotada; lo que falló, con su próximo intento",
+   "op": "log",
+   "id": "n1",
+   "expect": [
+    {
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 1,
+     "last_attempt_at_ms": 10000,
+     "next_attempt_at_ms": 11000
+    },
+    {
+     "channel": "sms",
+     "outcome": "sent",
+     "attempts": 1,
+     "last_attempt_at_ms": 10000,
+     "next_attempt_at_ms": null
+    }
+   ]
+  },
+  {
+   "note": "antes de la hora no toca nada",
+   "op": "retry",
+   "now_ms": 10999,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": []
+  },
+  {
+   "note": "a la hora, se reintenta sólo el canal que falló; vuelve a fallar",
+   "op": "retry",
+   "now_ms": 11000,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {
+    "email": "throws"
+   },
+   "expect": [
+    {
+     "notification_id": "n1",
+     "channel": "email",
+     "outcome": "failed",
+     "attempted": true
+    }
+   ]
+  },
+  {
+   "note": "segundo intento: la segunda espera",
+   "op": "log",
+   "id": "n1",
+   "expect": [
+    {
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 2,
+     "last_attempt_at_ms": 11000,
+     "next_attempt_at_ms": 16000
+    },
+    {
+     "channel": "sms",
+     "outcome": "sent",
+     "attempts": 1,
+     "last_attempt_at_ms": 10000,
+     "next_attempt_at_ms": null
+    }
+   ]
+  },
+  {
+   "note": "todavía no",
+   "op": "retry",
+   "now_ms": 15999,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": []
+  },
+  {
+   "note": "el tercer intento sale",
+   "op": "retry",
+   "now_ms": 16000,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": [
+    {
+     "notification_id": "n1",
+     "channel": "email",
+     "outcome": "sent",
+     "attempted": true
+    }
+   ]
+  },
+  {
+   "note": "tres intentos y ya no toca",
+   "op": "log",
+   "id": "n1",
+   "expect": [
+    {
+     "channel": "email",
+     "outcome": "sent",
+     "attempts": 3,
+     "last_attempt_at_ms": 16000,
+     "next_attempt_at_ms": null
+    },
+    {
+     "channel": "sms",
+     "outcome": "sent",
+     "attempts": 1,
+     "last_attempt_at_ms": 10000,
+     "next_attempt_at_ms": null
+    }
+   ]
+  },
+  {
+   "note": "lo que salió no se reintenta",
+   "op": "retry",
+   "now_ms": 99999,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": []
+  },
+  {
+   "note": "otro que falla",
+   "op": "notify",
+   "event": {
+    "type": "login.new",
+    "recipient_id": "ana",
+    "payload": {
+     "device": "Firefox"
+    }
+   },
+   "id": "n2",
+   "at_ms": 20000,
+   "outcomes": {
+    "email": "failed",
+    "sms": "failed"
+   },
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n2",
+     "recipient_id": "ana",
+     "type": "login.new",
+     "category": "security",
+     "title": "Nuevo inicio de sesión desde Firefox",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "device": "Firefox"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 20000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "email",
+     "sms"
+    ],
+    "deliveries": {
+     "email": "failed",
+     "sms": "failed"
+    }
+   }
+  },
+  {
+   "note": "falla otra vez",
+   "op": "retry",
+   "now_ms": 21000,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {
+    "email": "failed",
+    "sms": "failed"
+   },
+   "expect": [
+    {
+     "notification_id": "n2",
+     "channel": "email",
+     "outcome": "failed",
+     "attempted": true
+    },
+    {
+     "notification_id": "n2",
+     "channel": "sms",
+     "outcome": "failed",
+     "attempted": true
+    }
+   ]
+  },
+  {
+   "note": "y otra: se acaban las esperas",
+   "op": "retry",
+   "now_ms": 26000,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {
+    "email": "failed",
+    "sms": "failed"
+   },
+   "expect": [
+    {
+     "notification_id": "n2",
+     "channel": "email",
+     "outcome": "failed",
+     "attempted": true
+    },
+    {
+     "notification_id": "n2",
+     "channel": "sms",
+     "outcome": "failed",
+     "attempted": true
+    }
+   ]
+  },
+  {
+   "note": "sin más esperas, queda en failed sin próximo intento",
+   "op": "log",
+   "id": "n2",
+   "expect": [
+    {
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 3,
+     "last_attempt_at_ms": 26000,
+     "next_attempt_at_ms": null
+    },
+    {
+     "channel": "sms",
+     "outcome": "failed",
+     "attempts": 3,
+     "last_attempt_at_ms": 26000,
+     "next_attempt_at_ms": null
+    }
+   ]
+  },
+  {
+   "note": "y ya no toca",
+   "op": "retry",
+   "now_ms": 99999,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": []
+  },
+  {
+   "note": "un push que falla",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    }
+   },
+   "id": "n3",
+   "at_ms": 30000,
+   "outcomes": {
+    "push": "failed"
+   },
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n3",
+     "recipient_id": "ana",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 30000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "push"
+    ],
+    "deliveries": {
+     "push": "failed"
+    }
+   }
+  },
+  {
+   "note": "ana apaga el push antes del reintento",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "activity",
+     "channel": "push",
+     "enabled": false
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "el canal ya no corresponde: skipped, sin intentar",
+   "op": "retry",
+   "now_ms": 31000,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": [
+    {
+     "notification_id": "n3",
+     "channel": "push",
+     "outcome": "skipped",
+     "attempted": false
+    }
+   ]
+  },
+  {
+   "note": "skipped es final",
+   "op": "log",
+   "id": "n3",
+   "expect": [
+    {
+     "channel": "push",
+     "outcome": "skipped",
+     "attempts": 1,
+     "last_attempt_at_ms": 31000,
+     "next_attempt_at_ms": null
+    }
+   ]
+  },
+  {
+   "note": "ana vuelve a encender el push",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "activity",
+     "channel": "push",
+     "enabled": null
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "otro push que falla",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    }
+   },
+   "id": "n4",
+   "at_ms": 40000,
+   "outcomes": {
+    "push": "failed"
+   },
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n4",
+     "recipient_id": "ana",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 40000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "push"
+    ],
+    "deliveries": {
+     "push": "failed"
+    }
+   }
+  },
+  {
+   "note": "ana se va a dormir",
+   "op": "quiet",
+   "recipient_id": "ana",
+   "setting": {
+    "enabled": true,
+    "start": "00:00",
+    "end": "23:59",
+    "timezone": "UTC"
+   },
+   "expect": null
+  },
+  {
+   "note": "un reintento en no molestar queda silenciado",
+   "op": "retry",
+   "now_ms": 41000,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": [
+    {
+     "notification_id": "n4",
+     "channel": "push",
+     "outcome": "silenced",
+     "attempted": false
+    }
+   ],
+   "local_minute": 600
+  },
+  {
+   "note": "y no vuelve a tocar",
+   "op": "log",
+   "id": "n4",
+   "expect": [
+    {
+     "channel": "push",
+     "outcome": "silenced",
+     "attempts": 1,
+     "last_attempt_at_ms": 41000,
+     "next_attempt_at_ms": null
+    }
+   ]
+  },
+  {
+   "note": "ana sin horario",
+   "op": "quiet",
+   "recipient_id": "ana",
+   "setting": {
+    "enabled": false,
+    "start": "22:00",
+    "end": "08:00",
+    "timezone": "America/Lima"
+   },
+   "expect": null
+  },
+  {
+   "note": "dos que fallan a la vez",
+   "op": "notify",
+   "event": {
+    "type": "login.new",
+    "recipient_id": "ana",
+    "payload": {
+     "device": "Firefox"
+    }
+   },
+   "id": "n5",
+   "at_ms": 50000,
+   "outcomes": {
+    "email": "failed",
+    "sms": "failed"
+   },
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n5",
+     "recipient_id": "ana",
+     "type": "login.new",
+     "category": "security",
+     "title": "Nuevo inicio de sesión desde Firefox",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "device": "Firefox"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 50000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "email",
+     "sms"
+    ],
+    "deliveries": {
+     "email": "failed",
+     "sms": "failed"
+    }
+   }
+  },
+  {
+   "note": "de a uno por tanda",
+   "op": "retry",
+   "now_ms": 51000,
+   "limit": 1,
+   "lease_ms": 30000,
+   "outcomes": {
+    "email": "failed"
+   },
+   "expect": [
+    {
+     "notification_id": "n5",
+     "channel": "email",
+     "outcome": "failed",
+     "attempted": true
+    }
+   ]
+  },
+  {
+   "note": "la tanda siguiente toma el otro",
+   "op": "retry",
+   "now_ms": 51000,
+   "limit": 1,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": [
+    {
+     "notification_id": "n5",
+     "channel": "sms",
+     "outcome": "sent",
+     "attempted": true
+    }
+   ]
+  },
+  {
+   "note": "el reintento que falló no toca hasta su nueva hora",
+   "op": "retry",
+   "now_ms": 51000,
+   "limit": 10,
+   "lease_ms": 30000,
+   "outcomes": {},
+   "expect": []
+  },
+  {
+   "note": "entregar a mano también anota, y suma un intento",
+   "op": "deliver",
+   "id": "n5",
+   "outcomes": {
+    "email": "failed"
+   },
+   "expect": {
+    "attempted": [
+     "email",
+     "sms"
+    ],
+    "deliveries": {
+     "email": "failed",
+     "sms": "sent"
+    }
+   },
+   "at_ms": 52000
+  },
+  {
+   "note": "deliver pisa la entrada con un intento más",
+   "op": "log",
+   "id": "n5",
+   "expect": [
+    {
+     "channel": "email",
+     "outcome": "failed",
+     "attempts": 3,
+     "last_attempt_at_ms": 52000,
+     "next_attempt_at_ms": null
+    },
+    {
+     "channel": "sms",
+     "outcome": "sent",
+     "attempts": 3,
+     "last_attempt_at_ms": 52000,
+     "next_attempt_at_ms": null
+    }
+   ]
+  }
+ ]
+}

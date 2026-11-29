@@ -27,6 +27,7 @@ from .._inbox import (
 )
 from .._quiet import QuietHours
 from .._types import Change, Overrides
+from ..ports import DeliveryEntry, DeliveryOutcome
 
 # El texto se compara byte a byte (la colación BINARY de SQLite), que en UTF-8
 # coincide con el orden por punto de código que pide el spec.
@@ -197,6 +198,12 @@ class SqliteStore:
                 f"UPDATE {self._table} SET read_at_ms = ? WHERE {where}", (to_ms(read_at), *params)
             )
         return cursor.rowcount
+
+    async def get(self, id: str, recipient_id: str) -> Notification | None:
+        row = self._db.execute(
+            f"SELECT {_COLUMNS} FROM {self._table} WHERE id = ? AND recipient_id = ?", (id, recipient_id)
+        ).fetchone()
+        return None if row is None else _row(row)
 
     async def delete(self, id: str, recipient_id: str) -> bool:
         with self._db:
@@ -390,3 +397,111 @@ class SqliteQuietHoursStore:
             ),
         )
         self._db.commit()
+
+
+_DELIVERIES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS {table} (
+    notification_id     TEXT NOT NULL,
+    channel             TEXT NOT NULL,
+    recipient_id        TEXT NOT NULL,
+    outcome             TEXT NOT NULL,
+    attempts            INTEGER NOT NULL,
+    last_attempt_at_ms  INTEGER NOT NULL,
+    next_attempt_at_ms  INTEGER,
+    provider_message_id TEXT,
+    error               TEXT,
+    claimed_until_ms    INTEGER,
+    PRIMARY KEY (notification_id, channel)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS {table}_due
+    ON {table} (next_attempt_at_ms) WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL;
+"""
+_ENTRY_COLUMNS = (
+    "notification_id, recipient_id, channel, outcome, attempts, last_attempt_at_ms, next_attempt_at_ms,"
+    " provider_message_id, error"
+)
+
+
+class SqliteDeliveryLog:
+    """El registro de entregas, sobre SQLite. Usa la conexión que le pasan y no la cierra."""
+
+    def __init__(self, connection: sqlite3.Connection, *, table: str = "campanita_deliveries") -> None:
+        if not table.isidentifier():
+            raise ValueError("el nombre de la tabla tiene que ser un identificador")
+        self._db = connection
+        self._table = table
+
+    def create_schema(self) -> None:
+        """Crea la tabla y el índice si no existen."""
+        self._db.executescript(_DELIVERIES_SCHEMA.format(table=self._table))
+
+    async def save(self, entry: DeliveryEntry) -> None:
+        with self._db:
+            # Reemplazar la fila entera también borra el reclamo.
+            self._db.execute(
+                f"INSERT OR REPLACE INTO {self._table} ({_ENTRY_COLUMNS}, claimed_until_ms)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                _entry_params(entry),
+            )
+
+    async def list_entries(self, notification_id: str) -> list[DeliveryEntry]:
+        rows = self._db.execute(
+            f"SELECT {_ENTRY_COLUMNS} FROM {self._table} WHERE notification_id = ? ORDER BY channel",
+            (notification_id,),
+        ).fetchall()
+        return [_entry(row) for row in rows]
+
+    async def due(self, *, now: datetime, limit: int, claim_until: datetime) -> list[DeliveryEntry]:
+        limit = check_limit(limit)
+        at = to_ms(now)
+        # BEGIN IMMEDIATE toma el bloqueo de escritura antes de mirar: reclamar
+        # es una sola operación.
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            rows = self._db.execute(
+                f"SELECT {_ENTRY_COLUMNS} FROM {self._table}"
+                " WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL AND next_attempt_at_ms <= ?"
+                " AND (claimed_until_ms IS NULL OR claimed_until_ms <= ?)"
+                " ORDER BY next_attempt_at_ms, notification_id, channel LIMIT ?",
+                (at, at, limit),
+            ).fetchall()
+            self._db.executemany(
+                f"UPDATE {self._table} SET claimed_until_ms = ? WHERE notification_id = ? AND channel = ?",
+                [(to_ms(claim_until), row[0], row[2]) for row in rows],
+            )
+            self._db.execute("COMMIT")
+        except BaseException:
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
+            raise
+        return [_entry(row) for row in rows]
+
+
+def _entry_params(entry: DeliveryEntry) -> tuple[object, ...]:
+    return (
+        entry.notification_id,
+        entry.recipient_id,
+        entry.channel,
+        entry.outcome,
+        entry.attempts,
+        to_ms(entry.last_attempt_at),
+        None if entry.next_attempt_at is None else to_ms(entry.next_attempt_at),
+        entry.provider_message_id,
+        entry.error,
+    )
+
+
+def _entry(row: tuple[object, ...]) -> DeliveryEntry:
+    notification_id, recipient_id, channel, outcome, attempts, last, next_, provider, error = row
+    kind: DeliveryOutcome = str(outcome)  # type: ignore[assignment]
+    return DeliveryEntry(
+        notification_id=str(notification_id),
+        recipient_id=str(recipient_id),
+        channel=str(channel),
+        outcome=kind,
+        attempts=int(str(attempts)),
+        last_attempt_at=from_ms(int(str(last))),
+        next_attempt_at=None if next_ is None else from_ms(int(str(next_))),
+        provider_message_id=None if provider is None else str(provider),
+        error=None if error is None else str(error),
+    )

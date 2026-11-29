@@ -38,6 +38,7 @@ from .._inbox import (
 )
 from .._quiet import QuietHours
 from .._types import Change, Overrides
+from ..ports import DeliveryEntry, DeliveryOutcome
 
 if TYPE_CHECKING:
     from psycopg import AsyncConnection, AsyncCursor
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
 _NOTIFICATIONS = "campanita_notifications"
 _PREFERENCES = "campanita_preferences"
 _QUIET_HOURS = "campanita_quiet_hours"
+_DELIVERIES = "campanita_deliveries"
 _COLUMNS = (
     "id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key,"
     " created_at_ms, read_at_ms, expires_at_ms"
@@ -89,6 +91,7 @@ def postgres_schema(
     notifications: str = _NOTIFICATIONS,
     preferences: str = _PREFERENCES,
     quiet_hours: str = _QUIET_HOURS,
+    deliveries: str = _DELIVERIES,
 ) -> list[str]:
     """Las sentencias que crean las tablas y los índices, para copiar a una migración.
 
@@ -98,6 +101,7 @@ def postgres_schema(
     """
     n = _check_table(notifications)
     p = _check_table(preferences)
+    d = _check_table(deliveries)
     q = _check_table(quiet_hours)
     return [
         f"""CREATE TABLE IF NOT EXISTS {n} (
@@ -139,6 +143,21 @@ def postgres_schema(
     end_time     TEXT NOT NULL,
     timezone     TEXT NOT NULL
 )""",
+        f"""CREATE TABLE IF NOT EXISTS {d} (
+    notification_id     TEXT COLLATE "C" NOT NULL,
+    channel             TEXT COLLATE "C" NOT NULL,
+    recipient_id        TEXT NOT NULL,
+    outcome             TEXT NOT NULL,
+    attempts            INTEGER NOT NULL,
+    last_attempt_at_ms  BIGINT NOT NULL,
+    next_attempt_at_ms  BIGINT,
+    provider_message_id TEXT,
+    error               TEXT,
+    claimed_until_ms    BIGINT,
+    PRIMARY KEY (notification_id, channel)
+)""",
+        f"CREATE INDEX IF NOT EXISTS {d}_due ON {d} (next_attempt_at_ms)"
+        " WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL",
     ]
 
 
@@ -300,6 +319,15 @@ class PostgresStore(_Base):
                 (to_ms(read_at), *params),
             )
             return cursor.rowcount
+
+    async def get(self, id: str, recipient_id: str) -> Notification | None:
+        async with self._cursor() as cursor:
+            await cursor.execute(
+                f"SELECT {_COLUMNS} FROM {self._table} WHERE id = %s AND recipient_id = %s",
+                (id, recipient_id),
+            )
+            row = await cursor.fetchone()
+        return None if row is None else _row(row)
 
     async def delete(self, id: str, recipient_id: str) -> bool:
         async with self._cursor() as cursor:
@@ -471,3 +499,92 @@ class PostgresQuietHoursStore(_Base):
                     quiet_hours.timezone,
                 ),
             )
+
+
+_ENTRY_COLUMNS = (
+    "notification_id, recipient_id, channel, outcome, attempts, last_attempt_at_ms, next_attempt_at_ms,"
+    " provider_message_id, error"
+)
+
+
+class PostgresDeliveryLog(_Base):
+    """El registro de entregas, sobre Postgres."""
+
+    def __init__(self, db: PostgresConnection, *, table: str = _DELIVERIES) -> None:
+        super().__init__(db, table)
+
+    async def create_schema(self) -> None:
+        """Crea la tabla y el índice si no existen."""
+        await self._create(postgres_schema(deliveries=self._table)[7:9])
+
+    async def save(self, entry: DeliveryEntry) -> None:
+        async with self._cursor() as cursor:
+            # Guardar reemplaza la entrada y libera el reclamo.
+            await cursor.execute(
+                f"INSERT INTO {self._table} ({_ENTRY_COLUMNS}, claimed_until_ms)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NULL)"
+                " ON CONFLICT (notification_id, channel) DO UPDATE SET"
+                " recipient_id = excluded.recipient_id, outcome = excluded.outcome,"
+                " attempts = excluded.attempts, last_attempt_at_ms = excluded.last_attempt_at_ms,"
+                " next_attempt_at_ms = excluded.next_attempt_at_ms,"
+                " provider_message_id = excluded.provider_message_id, error = excluded.error,"
+                " claimed_until_ms = NULL",
+                (
+                    entry.notification_id,
+                    entry.recipient_id,
+                    entry.channel,
+                    entry.outcome,
+                    entry.attempts,
+                    to_ms(entry.last_attempt_at),
+                    None if entry.next_attempt_at is None else to_ms(entry.next_attempt_at),
+                    entry.provider_message_id,
+                    entry.error,
+                ),
+            )
+
+    async def list_entries(self, notification_id: str) -> list[DeliveryEntry]:
+        async with self._cursor() as cursor:
+            await cursor.execute(
+                f"SELECT {_ENTRY_COLUMNS} FROM {self._table} WHERE notification_id = %s ORDER BY channel",
+                (notification_id,),
+            )
+            rows = await cursor.fetchall()
+        return [_entry(row) for row in rows]
+
+    async def due(self, *, now: datetime, limit: int, claim_until: datetime) -> list[DeliveryEntry]:
+        limit = check_limit(limit)
+        at = to_ms(now)
+        async with self._cursor() as cursor:
+            # Una sola sentencia: elige y reclama. `SKIP LOCKED` hace que dos
+            # procesos a la vez se repartan las entradas en lugar de esperarse.
+            await cursor.execute(
+                f"UPDATE {self._table} SET claimed_until_ms = %s"
+                " WHERE (notification_id, channel) IN ("
+                f" SELECT notification_id, channel FROM {self._table}"
+                " WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL AND next_attempt_at_ms <= %s"
+                " AND (claimed_until_ms IS NULL OR claimed_until_ms <= %s)"
+                " ORDER BY next_attempt_at_ms, notification_id, channel LIMIT %s FOR UPDATE SKIP LOCKED)"
+                f" RETURNING {_ENTRY_COLUMNS}",
+                (to_ms(claim_until), at, at, limit),
+            )
+            rows = await cursor.fetchall()
+        # RETURNING no garantiza un orden: se ordena acá, por punto de código.
+        found = [_entry(row) for row in rows]
+        found.sort(key=lambda e: (to_ms(e.next_attempt_at or now), e.notification_id, e.channel))
+        return found
+
+
+def _entry(row: tuple[Any, ...]) -> DeliveryEntry:
+    notification_id, recipient_id, channel, outcome, attempts, last, next_, provider, error = row
+    kind: DeliveryOutcome = outcome
+    return DeliveryEntry(
+        notification_id=notification_id,
+        recipient_id=recipient_id,
+        channel=channel,
+        outcome=kind,
+        attempts=int(attempts),
+        last_attempt_at=from_ms(int(last)),
+        next_attempt_at=None if next_ is None else from_ms(int(next_)),
+        provider_message_id=provider,
+        error=error,
+    )

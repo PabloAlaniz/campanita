@@ -69,7 +69,7 @@ export type { ApnsTarget, ApnsTransportOptions } from './channels/apns.js';
 export { WebPushTransport } from './channels/webpush.js';
 export type { WebPushTarget, WebPushTransportOptions } from './channels/webpush.js';
 export { InvalidChannelsError, Notifier } from './core/notify.js';
-export type { Member, NotifierOptions, NotifyResult } from './core/notify.js';
+export type { Member, NotifierOptions, NotifyResult, RetryResult } from './core/notify.js';
 export { StoreError } from './core/inbox.js';
 export type {
   AddResult,
@@ -80,20 +80,23 @@ export type {
   StoreReason,
 } from './core/inbox.js';
 export {
+  entryToWire,
   notificationToWire,
   quietHoursToWire,
   recipientFromVectorRequest,
+  runDeliveryLogVector,
   runHttpVector,
   runPreferenceVector,
   runQuietHoursVector,
   runStoreVector,
 } from './conformance.js';
 export type { HttpVectorSetup } from './conformance.js';
-export { MemoryPreferenceStore, MemoryQuietHoursStore, MemoryStore } from './stores/memory.js';
-export { D1PreferenceStore, D1QuietHoursStore, D1Store, d1Schema } from './stores/d1.js';
+export { MemoryDeliveryLog, MemoryPreferenceStore, MemoryQuietHoursStore, MemoryStore } from './stores/memory.js';
+export { D1DeliveryLog, D1PreferenceStore, D1QuietHoursStore, D1Store, d1Schema } from './stores/d1.js';
 export type { D1Like, D1StatementLike } from './stores/d1.js';
 export {
   fromPostgresJs,
+  PostgresDeliveryLog,
   PostgresPreferenceStore,
   PostgresQuietHoursStore,
   PostgresStore,
@@ -102,6 +105,8 @@ export {
 export type { PostgresJsLike, PostgresLike } from './stores/postgres.js';
 export type {
   DeliveryChannel,
+  DeliveryEntry,
+  DeliveryLogStore,
   DeliveryOutcome,
   DeliveryResult,
   NotificationStore,
