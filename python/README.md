@@ -36,7 +36,7 @@ resolve_channels(policy, "security", {"security": {"email": False}}, disponibles
 # frozenset({'email'}): seguridad está bloqueada, el override no la apaga
 
 effective_matrix(policy, overrides, disponibles)["activity"]["push"]
-# MatrixCell(enabled=False, locked=True): push todavía no está disponible
+# MatrixCell(enabled=False, locked=True, overridden=False): push todavía no está disponible
 
 validate_patch(policy, {"activity": {"email": False}}, disponibles)
 # (Change(category='activity', channel='email', enabled=False),)
@@ -161,6 +161,41 @@ effective_matrix(policy, overrides, disponibles)  # lo que muestra la pantalla
 resolve_channels(policy, "activity", overrides, disponibles)  # por dónde sale el próximo aviso
 ```
 
+Para **restablecer** una celda, el pedido lleva `None` (`null` en JSON): se borra lo guardado y la
+celda vuelve a seguir a la política, también si después cambia su valor por defecto. La matriz
+marca con `overridden` las celdas que la persona cambió y puede restablecer; una bloqueada nunca
+lo está.
+
+```python
+changes = validate_patch(policy, {"activity": {"email": None}}, disponibles)
+# (Change(category='activity', channel='email', enabled=None),)
+await preferences.save_changes("user-7", changes)
+```
+
+## Probar tu integración
+
+`RecordingChannel` es un canal que no entrega: anota cada aviso que le llega y contesta lo que le
+pidas. Se pone en lugar del canal real, con el `Notifier` de verdad y los almacenes en memoria, así
+el test pasa por la política, las preferencias, la deduplicación y el horario de no molestar:
+
+```python
+from campanita.channels import RecordingChannel
+from campanita.ports import DeliveryResult
+
+email = RecordingChannel("email")  # contesta `sent`
+caido = RecordingChannel("email", respond=DeliveryResult("failed", error="caído"))
+notifier = Notifier(
+    policy=policy, catalog=catalog, store=MemoryStore(), preferences=MemoryPreferenceStore(), channels=[email]
+)
+
+await notifier.notify({"type": "comments.new", "recipient_id": "user-7", "payload": {"author": "Ana"}})
+assert [n.type for n in email.sent_to("user-7")] == ["comments.new"]
+assert not email.sent_to("user-8")
+```
+
+`respond` también puede ser una función del aviso al resultado. `received` tiene todo lo que llegó,
+en orden, y `clear()` lo olvida.
+
 ## El recorrido completo
 
 `Notifier` junta todo: arma el aviso, lo guarda, lee las preferencias de esa persona y lo entrega
@@ -183,7 +218,9 @@ notifier = Notifier(
     policy=policy, catalog=catalog, store=store, preferences=preferences, channels=[Consola()]
 )
 
-result = await notifier.notify({"type": "comments.new", "recipient_id": "user-7", "payload": {...}})
+result = await notifier.notify(
+    {"type": "comments.new", "recipient_id": "user-7", "payload": {"author": "Ana"}}
+)
 result.created  # False si la dedupe_key ya existía: no se vuelve a entregar
 result.deliveries  # {'email': DeliveryResult(outcome='sent', ...)}
 ```

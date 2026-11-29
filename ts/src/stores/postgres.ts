@@ -360,12 +360,20 @@ export class PostgresPreferenceStore implements PreferenceStore {
       cells.set(key, change);
     }
     const last = [...cells.values()];
-    // Una sola sentencia: se guardan todos los cambios o ninguno. El orden fijo
-    // hace que dos pedidos a la vez bloqueen las filas en el mismo orden y no
-    // se traben entre sí.
+    // Una sola sentencia: se guardan todos los cambios o ninguno. Las celdas con
+    // `enabled` nulo se borran y las demás se escriben; como ya no se repiten,
+    // nunca se toca dos veces la misma fila. El orden fijo hace que dos pedidos
+    // a la vez bloqueen las filas en el mismo orden y no se traben entre sí.
     await this.#db.query(
-      `INSERT INTO ${this.#table} (recipient_id, has_scope, scope, category, channel, enabled)
-SELECT $1, $2, $3, category, channel, enabled FROM unnest($4::text[], $5::text[], $6::boolean[]) AS cell (category, channel, enabled)
+      `WITH cell AS (
+  SELECT * FROM unnest($4::text[], $5::text[], $6::boolean[]) AS cell (category, channel, enabled)
+), gone AS (
+  DELETE FROM ${this.#table} AS saved USING cell
+  WHERE cell.enabled IS NULL AND saved.recipient_id = $1 AND saved.has_scope = $2 AND saved.scope = $3
+    AND saved.category = cell.category AND saved.channel = cell.channel
+)
+INSERT INTO ${this.#table} (recipient_id, has_scope, scope, category, channel, enabled)
+SELECT $1, $2, $3, category, channel, enabled FROM cell WHERE enabled IS NOT NULL
 ORDER BY category, channel
 ON CONFLICT (recipient_id, has_scope, scope, category, channel) DO UPDATE SET enabled = excluded.enabled`,
       [

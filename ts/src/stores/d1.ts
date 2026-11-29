@@ -317,11 +317,17 @@ export class D1PreferenceStore implements PreferenceStore {
       `INSERT INTO ${this.#table} (recipient_id, has_scope, scope, category, channel, enabled) VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (recipient_id, has_scope, scope, category, channel) DO UPDATE SET enabled = excluded.enabled`,
     );
+    const remove = this.#db.prepare(
+      `DELETE FROM ${this.#table} WHERE recipient_id = ? AND has_scope = ? AND scope = ? AND category = ? AND channel = ?`,
+    );
+    const key = [recipientId, scope === null ? 0 : 1, scope ?? ''] as const;
     // `batch` es una transacción: se guardan todos los cambios o ninguno. Las
     // sentencias corren en orden, así que si una celda se repite vale la última.
     await this.#db.batch(
       changes.map((change) =>
-        upsert.bind(recipientId, scope === null ? 0 : 1, scope ?? '', change.category, change.channel, change.enabled ? 1 : 0),
+        change.enabled === null
+          ? remove.bind(...key, change.category, change.channel)
+          : upsert.bind(...key, change.category, change.channel, change.enabled ? 1 : 0),
       ),
     );
   }

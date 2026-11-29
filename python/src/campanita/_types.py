@@ -36,6 +36,8 @@ class MatrixCell:
     enabled: bool
     #: No se puede tocar: la política la bloquea o el canal no está disponible.
     locked: bool
+    #: La persona la cambió y la puede restablecer: tiene un override y no está bloqueada.
+    overridden: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +46,8 @@ class Change:
 
     category: str
     channel: str
-    enabled: bool
+    #: `None` restablece la celda: borra lo guardado y vuelve a valer la política.
+    enabled: bool | None
 
 
 class InvalidPolicy(ValueError):

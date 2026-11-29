@@ -208,7 +208,8 @@
                       "type": "object",
                       "required": [
                         "enabled",
-                        "locked"
+                        "locked",
+                        "overridden"
                       ],
                       "additionalProperties": false,
                       "properties": {
@@ -216,6 +217,9 @@
                           "type": "boolean"
                         },
                         "locked": {
+                          "type": "boolean"
+                        },
+                        "overridden": {
                           "type": "boolean"
                         }
                       }
@@ -302,7 +306,10 @@
                                 "type": "string"
                               },
                               "enabled": {
-                                "type": "boolean"
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
                               }
                             }
                           }
@@ -1010,7 +1017,10 @@
                               "type": "string"
                             },
                             "enabled": {
-                              "type": "boolean"
+                              "type": [
+                                "boolean",
+                                "null"
+                              ]
                             }
                           }
                         }

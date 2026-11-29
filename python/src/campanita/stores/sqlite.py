@@ -259,17 +259,25 @@ class SqlitePreferenceStore:
         key = _scope_key(scope)
         # Una transacción: se guardan todos los cambios o ninguno.
         self._db.execute("BEGIN IMMEDIATE")
+        upsert = (
+            f"INSERT INTO {self._table} (recipient_id, has_scope, scope, category, channel, enabled)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (recipient_id, has_scope, scope, category, channel)"
+            " DO UPDATE SET enabled = excluded.enabled"
+        )
+        delete = (
+            f"DELETE FROM {self._table}"
+            " WHERE recipient_id = ? AND has_scope = ? AND scope = ? AND category = ? AND channel = ?"
+        )
         try:
-            self._db.executemany(
-                f"INSERT INTO {self._table} (recipient_id, has_scope, scope, category, channel, enabled)"
-                " VALUES (?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT (recipient_id, has_scope, scope, category, channel)"
-                " DO UPDATE SET enabled = excluded.enabled",
-                [
-                    (recipient_id, *key, change.category, change.channel, int(change.enabled))
-                    for change in changes
-                ],
-            )
+            # En orden: si un pedido repite una celda, vale la última.
+            for change in changes:
+                if change.enabled is None:
+                    self._db.execute(delete, (recipient_id, *key, change.category, change.channel))
+                else:
+                    self._db.execute(
+                        upsert, (recipient_id, *key, change.category, change.channel, int(change.enabled))
+                    )
         except BaseException:
             self._db.execute("ROLLBACK")
             raise

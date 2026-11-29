@@ -7,6 +7,10 @@
 - La bandeja: guardar sin duplicar, paginar por cursor, contar los no leídos y marcarlos como
   leídos, especificada como secuencias que cualquier base tiene que reproducir.
 - Las preferencias guardadas, especificadas de la misma forma.
+- Restablecer preferencias: `null` en una celda la devuelve al valor de la política, y la matriz
+  marca qué celdas se pueden restablecer.
+- Un canal grabador para los tests de quien integra, que deja pasar el aviso por las reglas de
+  verdad.
 - El recorrido completo: una sola operación que arma el aviso, lo guarda y lo entrega por los
   canales que corresponden.
 - El canal de email, con transporte intercambiable: SMTP (Python), HTTP genérico y Resend.
@@ -43,8 +47,7 @@
    quien no quiera embeber la librería.
 6. **Avisos en varios idiomas.** El payload ya se guarda entero para poder redactar de nuevo.
 7. **Vencimiento y borrado** de avisos viejos.
-8. **Restablecer preferencias**: volver una celda al valor de la política.
-9. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no
+8. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no
    molestar. Depende del registro de entregas.
 
 ## Fuera de alcance

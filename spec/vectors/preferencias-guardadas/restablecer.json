@@ -1,0 +1,245 @@
+{
+ "spec": "0",
+ "id": "preferencias-guardadas/restablecer",
+ "kind": "preferencias-guardadas",
+ "steps": [
+  {
+   "note": "dos celdas",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "activity",
+     "channel": "email",
+     "enabled": true
+    },
+    {
+     "category": "activity",
+     "channel": "push",
+     "enabled": false
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "restablecer una: `null` la borra",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "activity",
+     "channel": "email",
+     "enabled": null
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "queda sólo la otra",
+   "op": "get",
+   "recipient_id": "ana",
+   "scope": null,
+   "expect": {
+    "activity": {
+     "push": false
+    }
+   }
+  },
+  {
+   "note": "restablecer la última de una categoría",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "activity",
+     "channel": "push",
+     "enabled": null
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "la categoría tampoco aparece",
+   "op": "get",
+   "recipient_id": "ana",
+   "scope": null,
+   "expect": {}
+  },
+  {
+   "note": "restablecer lo que no estaba no hace nada",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "digest",
+     "channel": "email",
+     "enabled": null
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "sigue vacío",
+   "op": "get",
+   "recipient_id": "ana",
+   "scope": null,
+   "expect": {}
+  },
+  {
+   "note": "en un mismo pedido vale la última: guardar después de restablecer",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "digest",
+     "channel": "email",
+     "enabled": null
+    },
+    {
+     "category": "digest",
+     "channel": "email",
+     "enabled": false
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "queda guardado",
+   "op": "get",
+   "recipient_id": "ana",
+   "scope": null,
+   "expect": {
+    "digest": {
+     "email": false
+    }
+   }
+  },
+  {
+   "note": "en un mismo pedido vale la última: restablecer después de guardar",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "digest",
+     "channel": "push",
+     "enabled": true
+    },
+    {
+     "category": "digest",
+     "channel": "push",
+     "enabled": null
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "no queda",
+   "op": "get",
+   "recipient_id": "ana",
+   "scope": null,
+   "expect": {
+    "digest": {
+     "email": false
+    }
+   }
+  },
+  {
+   "note": "lo de un ámbito",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": "x",
+   "changes": [
+    {
+     "category": "digest",
+     "channel": "email",
+     "enabled": true
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "restablecer sin ámbito no toca el ámbito",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "digest",
+     "channel": "email",
+     "enabled": null
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "sin ámbito, vacío",
+   "op": "get",
+   "recipient_id": "ana",
+   "scope": null,
+   "expect": {}
+  },
+  {
+   "note": "el ámbito sigue igual",
+   "op": "get",
+   "recipient_id": "ana",
+   "scope": "x",
+   "expect": {
+    "digest": {
+     "email": true
+    }
+   }
+  },
+  {
+   "note": "lo de otra persona",
+   "op": "save",
+   "recipient_id": "beto",
+   "scope": null,
+   "changes": [
+    {
+     "category": "digest",
+     "channel": "email",
+     "enabled": true
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "restablecer en el ámbito no toca a otra persona",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": "x",
+   "changes": [
+    {
+     "category": "digest",
+     "channel": "email",
+     "enabled": null
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "el ámbito, vacío",
+   "op": "get",
+   "recipient_id": "ana",
+   "scope": "x",
+   "expect": {}
+  },
+  {
+   "note": "beto sigue igual",
+   "op": "get",
+   "recipient_id": "beto",
+   "scope": null,
+   "expect": {
+    "digest": {
+     "email": true
+    }
+   }
+  }
+ ]
+}

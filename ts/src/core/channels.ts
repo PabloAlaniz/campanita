@@ -57,9 +57,11 @@ export function effectiveMatrix(
     const row: Record<string, MatrixCell> = Object.create(null);
     for (const channel of Object.keys(cells)) {
       const cell = cells[channel]!;
+      const locked = cell.locked || (channel !== INBOX && !can.has(channel));
       row[channel] = {
         enabled: enabled(cell, mine, channel),
-        locked: cell.locked || (channel !== INBOX && !can.has(channel)),
+        locked,
+        overridden: !locked && mine !== undefined && own(mine, channel) !== undefined,
       };
     }
     matrix[category] = row;
@@ -69,6 +71,9 @@ export function effectiveMatrix(
 
 /**
  * Revisa un cambio de preferencias y devuelve lo que hay que guardar.
+ *
+ * `null` en una celda la restablece: el cambio lleva `enabled: null` y, al
+ * guardarlo, la celda vuelve a seguir a la política.
  *
  * Lanza `PatchRejectedError` ante la primera celda que no se puede cambiar. Una
  * celda bloqueada no se ignora en silencio: si una interfaz la mandó, tiene un
@@ -89,7 +94,7 @@ export function validatePatch(
       const value = wanted[channel];
       const cell = own(cells, channel);
       if (cell === undefined) throw new PatchRejectedError(category, channel, 'unknown_channel');
-      if (typeof value !== 'boolean') throw new PatchRejectedError(category, channel, 'invalid_value');
+      if (value !== null && typeof value !== 'boolean') throw new PatchRejectedError(category, channel, 'invalid_value');
       if (cell.locked) throw new PatchRejectedError(category, channel, 'locked');
       if (!can.has(channel)) throw new PatchRejectedError(category, channel, 'unavailable');
       changes.push({ category, channel, enabled: value });

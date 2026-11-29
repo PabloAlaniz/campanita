@@ -53,39 +53,47 @@
     "alertas-2": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "whatsapp": {
       "enabled": true,
-      "locked": false
+      "locked": false,
+      "overridden": false
      },
      "email": {
       "enabled": false,
-      "locked": false
+      "locked": false,
+      "overridden": false
      }
     },
     "marketing_semanal": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": false
+      "locked": false,
+      "overridden": false
      },
      "sms": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "sistema": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     }
    }
@@ -98,39 +106,47 @@
     "alertas-2": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "whatsapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "marketing_semanal": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "sistema": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     }
    }
@@ -145,39 +161,47 @@
     "alertas-2": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "whatsapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "marketing_semanal": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "sistema": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     }
    }
@@ -196,39 +220,47 @@
     "alertas-2": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "whatsapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "marketing_semanal": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "sistema": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     }
    }
@@ -249,39 +281,47 @@
     "alertas-2": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "whatsapp": {
       "enabled": true,
-      "locked": false
+      "locked": false,
+      "overridden": false
      },
      "email": {
       "enabled": false,
-      "locked": false
+      "locked": false,
+      "overridden": false
      }
     },
     "marketing_semanal": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": false
+      "locked": false,
+      "overridden": false
      },
      "sms": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "sistema": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     }
    }
@@ -296,39 +336,47 @@
     "alertas-2": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "whatsapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "marketing_semanal": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "sms": {
       "enabled": false,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     },
     "sistema": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      }
     }
    }

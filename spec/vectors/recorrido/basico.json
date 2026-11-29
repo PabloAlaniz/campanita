@@ -411,6 +411,67 @@
      "sms": "sent"
     }
    }
+  },
+  {
+   "note": "ana restablece el email y el sms de la actividad",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "activity",
+     "channel": "email",
+     "enabled": null
+    },
+    {
+     "category": "activity",
+     "channel": "sms",
+     "enabled": null
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "lo restablecido vuelve a la política",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    }
+   },
+   "id": "n8",
+   "at_ms": 8000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n8",
+     "recipient_id": "ana",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "created_at_ms": 8000,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "push"
+    ],
+    "deliveries": {
+     "push": "sent"
+    }
+   }
   }
  ]
 }

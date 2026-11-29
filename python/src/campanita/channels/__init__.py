@@ -25,6 +25,7 @@ from .push import (
     render_push,
     summarize_push,
 )
+from .recording import RecordingChannel, RecordingReply
 from .slack import (
     HttpPost,
     NotificationWebhookResolver,
@@ -56,6 +57,8 @@ __all__ = [
     "PushDevice",
     "PushMessage",
     "PushTransport",
+    "RecordingChannel",
+    "RecordingReply",
     "RenderedEmail",
     "ResendTransport",
     "ResultHook",

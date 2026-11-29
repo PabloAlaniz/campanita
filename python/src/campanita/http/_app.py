@@ -337,7 +337,11 @@ class InboxApp:
             {
                 "categories": {
                     category: {
-                        channel: {"enabled": cell.enabled, "locked": cell.locked}
+                        channel: {
+                            "enabled": cell.enabled,
+                            "locked": cell.locked,
+                            "overridden": cell.overridden,
+                        }
                         for channel, cell in cells.items()
                     }
                     for category, cells in matrix.items()

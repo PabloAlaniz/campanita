@@ -29,6 +29,7 @@ export type {
   Matrix,
   MatrixCell,
   Overrides,
+  PreferencesPatch,
   Policy,
   RejectionReason,
   TemplateReason,
@@ -62,6 +63,8 @@ export type {
 export { PushChannel, renderPush, summarizePush } from './channels/push.js';
 export type { PushChannelOptions, PushDevice, PushMessage, PushTransport } from './channels/push.js';
 export { ApnsTransport } from './channels/apns.js';
+export { RecordingChannel } from './channels/recording.js';
+export type { RecordingChannelOptions, RecordingReply } from './channels/recording.js';
 export type { ApnsTarget, ApnsTransportOptions } from './channels/apns.js';
 export { WebPushTransport } from './channels/webpush.js';
 export type { WebPushTarget, WebPushTransportOptions } from './channels/webpush.js';

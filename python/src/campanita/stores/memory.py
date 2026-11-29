@@ -144,4 +144,11 @@ class MemoryPreferenceStore:
             return
         mine = self._cells.setdefault((recipient_id, scope), {})
         for change in changes:
-            mine.setdefault(change.category, {})[change.channel] = change.enabled
+            if change.enabled is None:
+                cells = mine.get(change.category)
+                if cells is not None:
+                    cells.pop(change.channel, None)
+                    if not cells:
+                        del mine[change.category]
+            else:
+                mine.setdefault(change.category, {})[change.channel] = change.enabled

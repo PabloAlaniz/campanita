@@ -37,15 +37,24 @@ export interface MatrixCell {
   readonly enabled: boolean;
   /** No se puede tocar: la política la bloquea o el canal no está disponible. */
   readonly locked: boolean;
+  /** La persona la cambió y la puede restablecer: tiene un override y no está bloqueada. */
+  readonly overridden: boolean;
 }
 
 export type Matrix = Record<string, Record<string, MatrixCell>>;
+
+/**
+ * Un pedido de cambio de preferencias: categoría → canal → valor. `null`
+ * restablece la celda, que vuelve a seguir a la política.
+ */
+export type PreferencesPatch = Readonly<Record<string, Readonly<Record<string, boolean | null>>>>;
 
 /** Un cambio de preferencias ya validado, listo para guardar. */
 export interface Change {
   readonly category: string;
   readonly channel: string;
-  readonly enabled: boolean;
+  /** `null` restablece la celda: borra lo guardado y vuelve a valer la política. */
+  readonly enabled: boolean | null;
 }
 
 /** Por qué se rechazó un cambio de preferencias. Son los literales del spec. */

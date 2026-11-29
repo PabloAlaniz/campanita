@@ -3,7 +3,7 @@
  * estado; para eso está `createInboxStore`.
  */
 import type { QuietHours } from '../core/quiet.js';
-import type { Overrides } from '../core/types.js';
+import type { PreferencesPatch } from '../core/types.js';
 import type {
   FeedResponse,
   InboxErrorBody,
@@ -67,7 +67,7 @@ export interface InboxClient {
     readonly signal?: AbortSignal;
   }): Promise<number>;
   getPreferences(options?: ScopeOptions): Promise<PreferencesResponse>;
-  updatePreferences(patch: Overrides, options?: ScopeOptions): Promise<PreferencesResponse>;
+  updatePreferences(patch: PreferencesPatch, options?: ScopeOptions): Promise<PreferencesResponse>;
   getQuietHours(options?: { readonly signal?: AbortSignal }): Promise<QuietHours | null>;
   setQuietHours(quietHours: QuietHours, options?: { readonly signal?: AbortSignal }): Promise<QuietHours>;
 }

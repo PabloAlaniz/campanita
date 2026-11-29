@@ -57,7 +57,7 @@ it('el rechazo lleva categoría, canal y motivo', () => {
 it('los argumentos opcionales son sin overrides y sin canales', () => {
   const policy = parsePolicy(raw);
   expect(resolveChannels(policy, 'security')).toEqual([]);
-  expect(effectiveMatrix(policy)['security']?.['email']).toEqual({ enabled: true, locked: true });
+  expect(effectiveMatrix(policy)['security']?.['email']).toEqual({ enabled: true, locked: true, overridden: false });
 });
 
 it('los canales disponibles pueden ser cualquier iterable', () => {

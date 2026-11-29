@@ -35,7 +35,7 @@ resolveChannels(policy, 'security', { security: { email: false } }, disponibles)
 // ['email']: seguridad está bloqueada, el override no la apaga
 
 effectiveMatrix(policy, overrides, disponibles)['activity']?.['push'];
-// { enabled: false, locked: true }: push todavía no está disponible
+// { enabled: false, locked: true, overridden: false }: push todavía no está disponible
 
 validatePatch(policy, { activity: { email: false } }, disponibles);
 // [{ category: 'activity', channel: 'email', enabled: false }]
@@ -180,6 +180,37 @@ const saved = await preferences.getOverrides('user-7');
 effectiveMatrix(policy, saved, disponibles); // lo que muestra la pantalla
 resolveChannels(policy, 'activity', saved, disponibles); // por dónde sale el próximo aviso
 ```
+
+Para **restablecer** una celda, el pedido lleva `null`: se borra lo guardado y la celda vuelve a
+seguir a la política, también si después cambia su valor por defecto. La matriz marca con
+`overridden` las celdas que la persona cambió y puede restablecer; una bloqueada nunca lo está.
+
+```ts
+validatePatch(policy, { activity: { email: null } }, disponibles);
+// [{ category: 'activity', channel: 'email', enabled: null }]
+```
+
+## Probar tu integración
+
+`RecordingChannel` es un canal que no entrega: anota cada aviso que le llega y contesta lo que le
+pidas. Se pone en lugar del canal real, con el `Notifier` de verdad y los almacenes en memoria, así
+el test pasa por la política, las preferencias, la deduplicación y el horario de no molestar:
+
+```ts
+import { MemoryPreferenceStore, MemoryStore, Notifier, RecordingChannel } from 'campanita';
+
+const email = new RecordingChannel('email'); // contesta `sent`
+const caido = new RecordingChannel('email', { respond: { outcome: 'failed', error: 'caído' } });
+const notifier = new Notifier({
+  policy, catalog, store: new MemoryStore(), preferences: new MemoryPreferenceStore(), channels: [email],
+});
+
+await notifier.notify({ type: 'comments.new', recipient_id: 'user-7', payload: { author: 'Ana' } });
+expect(email.sentTo('user-7').map((n) => n.type)).toEqual(['comments.new']);
+```
+
+`respond` también puede ser una función del aviso al resultado. `received` tiene todo lo que llegó,
+en orden, y `clear()` lo olvida.
 
 ## El recorrido completo
 

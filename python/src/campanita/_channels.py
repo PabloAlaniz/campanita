@@ -46,16 +46,19 @@ def effective_matrix(
     La interfaz no recalcula la política: la muestra. Un canal que no está
     disponible se informa bloqueado y conserva su `enabled`.
     """
-    return {
-        category: {
-            channel: MatrixCell(
-                enabled=_enabled(cell, overrides.get(category, {}), channel),
-                locked=cell.locked or (channel != INBOX and channel not in available),
+    matrix: dict[str, dict[str, MatrixCell]] = {}
+    for category, cells in policy.items():
+        mine = overrides.get(category, {})
+        row: dict[str, MatrixCell] = {}
+        for channel, cell in cells.items():
+            locked = cell.locked or (channel != INBOX and channel not in available)
+            row[channel] = MatrixCell(
+                enabled=_enabled(cell, mine, channel),
+                locked=locked,
+                overridden=channel in mine and not locked,
             )
-            for channel, cell in cells.items()
-        }
-        for category, cells in policy.items()
-    }
+        matrix[category] = row
+    return matrix
 
 
 def validate_patch(
@@ -64,6 +67,9 @@ def validate_patch(
     available: Collection[str] = (),
 ) -> tuple[Change, ...]:
     """Revisa un cambio de preferencias y devuelve lo que hay que guardar.
+
+    `None` en una celda la restablece: el cambio lleva `enabled=None` y, al
+    guardarlo, la celda vuelve a seguir a la política.
 
     Lanza `PatchRejected` ante la primera celda que no se puede cambiar. Una
     celda bloqueada no se ignora en silencio: si una interfaz la mandó, tiene un
@@ -80,7 +86,7 @@ def validate_patch(
             cell = cells.get(channel)
             if cell is None:
                 raise PatchRejected(category, channel, "unknown_channel")
-            if not isinstance(value, bool):
+            if value is not None and not isinstance(value, bool):
                 raise PatchRejected(category, channel, "invalid_value")
             if cell.locked:
                 raise PatchRejected(category, channel, "locked")

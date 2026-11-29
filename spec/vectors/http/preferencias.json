@@ -107,57 +107,69 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": false,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
      }
@@ -184,57 +196,69 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": true
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
      }
@@ -256,57 +280,69 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": true
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
      }
@@ -333,57 +369,69 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": false,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
      }
@@ -415,57 +463,69 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": false,
-        "locked": false
+        "locked": false,
+        "overridden": true
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": false,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
      }
@@ -487,57 +547,69 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": true
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
      }
@@ -559,57 +631,69 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": false,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
      }
@@ -752,57 +836,69 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": true
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
      }
@@ -900,59 +996,367 @@
       "security": {
        "email": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "push": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "invitations": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "activity": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": true
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       },
       "digest": {
        "email": {
         "enabled": true,
-        "locked": false
+        "locked": false,
+        "overridden": false
        },
        "push": {
         "enabled": false,
-        "locked": true
+        "locked": true,
+        "overridden": false
        },
        "inapp": {
         "enabled": true,
-        "locked": true
+        "locked": true,
+        "overridden": false
        }
       }
+     }
+    }
+   }
+  },
+  {
+   "note": "restablecer con `null`",
+   "op": "request",
+   "as": "ana",
+   "method": "PATCH",
+   "path": "/preferences",
+   "query": [],
+   "body": {
+    "activity": {
+     "email": null
+    }
+   },
+   "at_ms": 121000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "categories": {
+      "security": {
+       "email": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       },
+       "push": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "invitations": {
+       "email": {
+        "enabled": true,
+        "locked": false,
+        "overridden": false
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "activity": {
+       "email": {
+        "enabled": false,
+        "locked": false,
+        "overridden": false
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "digest": {
+       "email": {
+        "enabled": true,
+        "locked": false,
+        "overridden": false
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "note": "en el ámbito, lo cambiado está `overridden`",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/preferences",
+   "query": [
+    [
+     "scope",
+     "acme"
+    ]
+   ],
+   "at_ms": 122000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "categories": {
+      "security": {
+       "email": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       },
+       "push": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "invitations": {
+       "email": {
+        "enabled": false,
+        "locked": false,
+        "overridden": true
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "activity": {
+       "email": {
+        "enabled": false,
+        "locked": false,
+        "overridden": false
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "digest": {
+       "email": {
+        "enabled": true,
+        "locked": false,
+        "overridden": false
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "note": "restablecer en un ámbito",
+   "op": "request",
+   "as": "ana",
+   "method": "PATCH",
+   "path": "/preferences",
+   "query": [
+    [
+     "scope",
+     "acme"
+    ]
+   ],
+   "body": {
+    "invitations": {
+     "email": null
+    }
+   },
+   "at_ms": 123000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "categories": {
+      "security": {
+       "email": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       },
+       "push": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "invitations": {
+       "email": {
+        "enabled": true,
+        "locked": false,
+        "overridden": false
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "activity": {
+       "email": {
+        "enabled": false,
+        "locked": false,
+        "overridden": false
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      },
+      "digest": {
+       "email": {
+        "enabled": true,
+        "locked": false,
+        "overridden": false
+       },
+       "push": {
+        "enabled": false,
+        "locked": true,
+        "overridden": false
+       },
+       "inapp": {
+        "enabled": true,
+        "locked": true,
+        "overridden": false
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "note": "restablecer una celda bloqueada",
+   "op": "request",
+   "as": "ana",
+   "method": "PATCH",
+   "path": "/preferences",
+   "query": [],
+   "body": {
+    "security": {
+     "email": null
+    }
+   },
+   "at_ms": 124000,
+   "expect": {
+    "status": 422,
+    "body": {
+     "error": {
+      "code": "locked",
+      "category": "security",
+      "channel": "email"
      }
     }
    }

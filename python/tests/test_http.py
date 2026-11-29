@@ -257,8 +257,8 @@ def test_resolve_recipient_y_available_pueden_ser_async() -> None:
         assert reply.body == {
             "categories": {
                 "activity": {
-                    "inapp": {"enabled": True, "locked": True},
-                    "email": {"enabled": True, "locked": False},
+                    "inapp": {"enabled": True, "locked": True, "overridden": False},
+                    "email": {"enabled": True, "locked": False, "overridden": True},
                 }
             }
         }

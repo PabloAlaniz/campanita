@@ -151,7 +151,13 @@ export class MemoryPreferenceStore implements PreferenceStore {
     const scopes = getOrCreate(this.#cells, recipientId);
     const categories = getOrCreate(scopes, options.scope ?? null);
     for (const change of changes) {
-      getOrCreate(categories, change.category).set(change.channel, change.enabled);
+      if (change.enabled === null) {
+        const cells = categories.get(change.category);
+        cells?.delete(change.channel);
+        if (cells?.size === 0) categories.delete(change.category);
+      } else {
+        getOrCreate(categories, change.category).set(change.channel, change.enabled);
+      }
     }
   }
 }

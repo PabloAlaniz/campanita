@@ -125,20 +125,26 @@ devolver el conjunto
 ## Matriz efectiva
 
 `effective_matrix(política, overrides, disponibles)` devuelve lo que muestra una pantalla de
-preferencias: para cada celda de la política, `enabled` y `locked`.
+preferencias: para cada celda de la política, `enabled`, `locked` y `overridden`.
 
 ```text
-enabled = celda.default             si celda.locked
-          override, o celda.default si no
+enabled    = celda.default             si celda.locked
+             override, o celda.default si no
 
-locked  = celda.locked
-          o (canal != "inapp" y canal no está en disponibles)
+locked     = celda.locked
+             o (canal != "inapp" y canal no está en disponibles)
+
+overridden = hay un override para la celda y no locked
 ```
 
 - La interfaz no recalcula la política: la muestra. Por eso `locked` viaja en la respuesta.
 - Un canal no disponible se informa como `locked` y conserva su `enabled`. Ofrecer un control que
   no hace nada es peor que decir que todavía no está.
 - `inapp` no depende de los canales disponibles.
+- `overridden` dice que la persona cambió esa celda y que la puede devolver a la política (ver
+  abajo, "Restablecer"). Una celda bloqueada nunca está `overridden`, aunque tenga un override
+  guardado: no se puede tocar, y el override no cuenta. Un override igual al valor por defecto sí
+  la deja `overridden`: es una elección explícita.
 
 ## Cambio de preferencias
 
@@ -150,7 +156,7 @@ para cada categoría del pedido, en orden:
     si no está en la política: rechazar (unknown_category, sin canal)
     para cada (canal, valor) de esa categoría, en orden:
         si el canal no está en la categoría: rechazar (unknown_channel)
-        si el valor no es un booleano:       rechazar (invalid_value)
+        si el valor no es un booleano ni null: rechazar (invalid_value)
         si la celda está bloqueada:          rechazar (locked)
         si el canal no está disponible:      rechazar (unavailable)
         anotar el cambio
@@ -162,7 +168,7 @@ devolver los cambios
 |---|---|
 | `unknown_category` | la categoría no está en la política |
 | `unknown_channel` | el canal no está en esa categoría |
-| `invalid_value` | el valor no es un booleano |
+| `invalid_value` | el valor no es un booleano ni `null` |
 | `locked` | la celda está bloqueada |
 | `unavailable` | el canal no está disponible |
 
@@ -180,6 +186,19 @@ devolver los cambios
 - Los cambios se devuelven en el mismo orden en que se revisan.
 - Un cambio que deja la celda en su valor por defecto es válido y se guarda igual: el override
   explícito sobrevive a un cambio posterior del valor por defecto.
+
+### Restablecer
+
+`null` en una celda del pedido la **restablece**: borra el override, y la celda vuelve a seguir
+a la política, también si después cambia su valor por defecto. El cambio que devuelve
+`validate_patch` lleva `enabled: null`.
+
+- Restablecer pasa por las mismas reglas que cambiar: una celda bloqueada da `locked` y un canal
+  no disponible, `unavailable`. La matriz no ofrece restablecer esas celdas (no están
+  `overridden`), así que una interfaz que lo pide tiene un error.
+- Restablecer una celda que no tiene override es válido y no cambia nada.
+- Para restablecer una categoría o todo, la interfaz manda `null` en cada celda `overridden` de la
+  matriz. El spec no agrega otra forma: un pedido sigue siendo un conjunto de celdas.
 
 ## Plantillas
 
@@ -406,7 +425,8 @@ Lo guardado tiene la forma de los overrides: categoría → canal → booleano.
 - `get_overrides(recipient_id, scope)` devuelve lo guardado para esa persona en ese ámbito. Quien
   nunca cambió nada no tiene nada guardado, y la respuesta es vacía.
 - `save_changes(recipient_id, cambios, scope)` guarda una lista de cambios, cada uno con
-  `category`, `channel` y `enabled`.
+  `category`, `channel` y `enabled`. `enabled` es un booleano o `null`, que borra lo guardado en
+  esa celda.
 
 Reglas:
 
@@ -415,7 +435,9 @@ Reglas:
 - **El almacén no conoce la política.** Guarda la celda que le pasen. Qué se puede cambiar lo
   decide `validate_patch`, antes de guardar.
 - **Guardar una celda que ya estaba la reemplaza.** Si un mismo pedido repite una celda, vale la
-  última.
+  última, sea un booleano o `null`.
+- **Borrar no deja rastro.** Después de `null`, la celda no aparece en `get_overrides`, y una
+  categoría que se queda sin celdas tampoco. Borrar una celda que no estaba no hace nada.
 - **Un pedido se guarda entero o no se guarda.** Un pedido sin cambios no hace nada.
 - **Cada ámbito es independiente.** Lo guardado sin ámbito no aparece al pedir un ámbito, ni al
   revés: acá no hay herencia. "Sin ámbito" y un ámbito de texto vacío son cosas distintas.
@@ -696,7 +718,7 @@ y cambia en cualquier momento.
 - Los canales disponibles los da quien integra con `available(recipient_id)`. Si no los da, son
   todos los canales de la política.
 - `PATCH` recibe el pedido de cambio con la forma de los overrides (`{"categoría": {"canal":
-  valor}}`). Si no es un objeto de objetos, da `400` con `invalid_body`. Si `validate_patch` lo
+  valor}}`), donde `null` restablece la celda. Si no es un objeto de objetos, da `400` con `invalid_body`. Si `validate_patch` lo
   rechaza, da `422` con el motivo como código y además `category` y `channel`; no se guarda nada.
   Si no, guarda los cambios y responde la matriz que queda.
 
@@ -798,7 +820,8 @@ que se corre en orden sobre un almacén vacío. Cada paso tiene `op`, sus argume
 que es lo que la operación devuelve, o `{"error": motivo}` cuando la rechaza.
 
 - En `bandeja`, `op` es `add`, `list`, `count_unread`, `mark_read` o `mark_all_read`.
-- En `preferencias-guardadas`, `op` es `save` (devuelve nulo) o `get`.
+- En `preferencias-guardadas`, `op` es `save` (devuelve nulo; un cambio con `enabled: null` borra
+  la celda) o `get`.
 - En `silencio-guardado`, `op` es `set` (devuelve nulo) o `get` (devuelve el horario o nulo).
 - En `recorrido`, el vector trae la `policy`, el `catalog` y los `channels` configurados, y `op` es
   `notify` o `save` (guardar preferencias). Cada `notify` lleva `outcomes`: qué contesta cada

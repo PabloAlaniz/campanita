@@ -359,25 +359,36 @@ class PostgresPreferenceStore(_Base):
         cells = {(change.category, change.channel): change for change in changes}
         last = list(cells.values())
         async with self._cursor() as cursor:
-            # Una sola sentencia: se guardan todos los cambios o ninguno. Las filas
-            # van en un orden fijo para que dos pedidos que tocan las mismas celdas
-            # las bloqueen en el mismo orden y no se traben entre sí.
+            # Una sola sentencia: se guardan todos los cambios o ninguno. Las celdas
+            # con `enabled` nulo se borran y las demás se escriben; como ya no se
+            # repiten, nunca se toca dos veces la misma fila. Las filas van en un
+            # orden fijo para que dos pedidos que tocan las mismas celdas las
+            # bloqueen en el mismo orden y no se traben entre sí.
             await cursor.execute(
-                f"INSERT INTO {self._table}"
+                "WITH cell AS ("
+                " SELECT * FROM unnest(%(categories)s::text[], %(channels)s::text[], %(enabled)s::boolean[])"
+                " AS cell (category, channel, enabled)"
+                "), gone AS ("
+                f" DELETE FROM {self._table} AS saved USING cell"
+                " WHERE cell.enabled IS NULL AND saved.recipient_id = %(recipient)s"
+                " AND saved.has_scope = %(has_scope)s AND saved.scope = %(scope)s"
+                " AND saved.category = cell.category AND saved.channel = cell.channel"
+                ")"
+                f" INSERT INTO {self._table}"
                 " (recipient_id, has_scope, scope, category, channel, enabled)"
-                " SELECT %s, %s, %s, category, channel, enabled"
-                " FROM unnest(%s::text[], %s::text[], %s::boolean[]) AS cell (category, channel, enabled)"
+                " SELECT %(recipient)s, %(has_scope)s, %(scope)s, category, channel, enabled"
+                " FROM cell WHERE enabled IS NOT NULL"
                 " ORDER BY category, channel"
                 " ON CONFLICT (recipient_id, has_scope, scope, category, channel)"
                 " DO UPDATE SET enabled = excluded.enabled",
-                (
-                    recipient_id,
-                    scope is not None,
-                    scope or "",
-                    [change.category for change in last],
-                    [change.channel for change in last],
-                    [change.enabled for change in last],
-                ),
+                {
+                    "recipient": recipient_id,
+                    "has_scope": scope is not None,
+                    "scope": scope or "",
+                    "categories": [change.category for change in last],
+                    "channels": [change.channel for change in last],
+                    "enabled": [change.enabled for change in last],
+                },
             )
 
 

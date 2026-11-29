@@ -11,4 +11,4 @@ export type {
   UnreadCountResponse,
 } from '../http/wire.js';
 export type { QuietHours } from '../core/quiet.js';
-export type { Matrix, MatrixCell, Overrides } from '../core/types.js';
+export type { Matrix, MatrixCell, Overrides, PreferencesPatch } from '../core/types.js';

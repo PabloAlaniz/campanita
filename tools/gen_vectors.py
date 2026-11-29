@@ -91,9 +91,11 @@ def matrix_for(policy, overrides, available) -> dict:
     tabla = table(policy)
     out: dict = {}
     for (category, channel), (_, locked) in tabla.items():
+        bloqueada = locked or (channel != INBOX and channel not in available)
         out.setdefault(category, {})[channel] = {
             "enabled": wanted(tabla, overrides, category, channel),
-            "locked": locked or (channel != INBOX and channel not in available),
+            "locked": bloqueada,
+            "overridden": channel in overrides.get(category, {}) and not bloqueada,
         }
     return out
 
@@ -111,7 +113,7 @@ def patch_result(policy, patch, available) -> dict:
             value = patch[category][channel]
             if (category, channel) not in tabla:
                 reason = "unknown_channel"
-            elif type(value) is not bool:
+            elif type(value) is not bool and value is not None:
                 reason = "invalid_value"
             elif tabla[(category, channel)][1]:
                 reason = "locked"
@@ -712,7 +714,18 @@ def preferencias_validacion() -> dict:
         ("canal desconocido, aunque esté disponible", {"activity": {"sms": True}}, [*ambos, "sms"]),
         ("el valor no es un booleano: texto", {"activity": {"email": "true"}}, ambos),
         ("el valor no es un booleano: número", {"activity": {"email": 1}}, ambos),
-        ("el valor no es un booleano: nulo", {"activity": {"email": None}}, ambos),
+        ("`null` restablece la celda: el cambio lleva `enabled: null`", {"activity": {"email": None}}, ambos),
+        (
+            "restablecer y cambiar en un mismo pedido",
+            {"activity": {"email": None, "push": False}, "digest": {"email": None}},
+            ambos,
+        ),
+        ("restablecer una celda bloqueada da `locked`", {"security": {"email": None}}, ambos),
+        ("restablecer `inapp` da `locked`", {"activity": {"inapp": None}}, ambos),
+        ("restablecer un canal no disponible da `unavailable`", {"activity": {"push": None}}, ["email"]),
+        ("restablecer un canal que la categoría no tiene", {"activity": {"sms": None}}, ambos),
+        ("restablecer en una categoría desconocida", {"marketing": {"email": None}}, ambos),
+        ("el valor no es un booleano: lista", {"activity": {"email": []}}, ambos),
         ("valor inválido sobre celda bloqueada: gana `invalid_value`", {"security": {"email": "no"}}, ambos),
         (
             "valor inválido sobre canal desconocido: gana `unknown_channel`",
@@ -1377,9 +1390,14 @@ class Ajustes:
         self.cells: dict[tuple[str, str | None, str, str], bool] = {}
         self.steps: list[dict] = []
 
-    def save(self, note: str, changes: list[tuple[str, str, bool]], recipient="ana", scope=None) -> None:
+    def save(
+        self, note: str, changes: list[tuple[str, str, bool | None]], recipient="ana", scope=None
+    ) -> None:
         for category, channel, enabled in changes:
-            self.cells[(recipient, scope, category, channel)] = enabled
+            if enabled is None:
+                self.cells.pop((recipient, scope, category, channel), None)
+            else:
+                self.cells[(recipient, scope, category, channel)] = enabled
         wire = [{"category": c, "channel": ch, "enabled": e} for c, ch, e in changes]
         self.steps.append(
             {
@@ -1433,6 +1451,36 @@ def guardadas_basico() -> dict:
     g.save("el almacén no conoce la política: guarda cualquier celda", [("no-existe", "tampoco", True)])
     assert g.get("y la devuelve")["no-existe"] == {"tampoco": True}
     return vector("preferencias-guardadas/basico", "preferencias-guardadas", g.steps)
+
+
+def guardadas_restablecer() -> dict:
+    g = Ajustes()
+    g.save("dos celdas", [("activity", "email", True), ("activity", "push", False)])
+    g.save("restablecer una: `null` la borra", [("activity", "email", None)])
+    assert g.get("queda sólo la otra") == {"activity": {"push": False}}
+    g.save("restablecer la última de una categoría", [("activity", "push", None)])
+    assert g.get("la categoría tampoco aparece") == {}
+    g.save("restablecer lo que no estaba no hace nada", [("digest", "email", None)])
+    assert g.get("sigue vacío") == {}
+    g.save(
+        "en un mismo pedido vale la última: guardar después de restablecer",
+        [("digest", "email", None), ("digest", "email", False)],
+    )
+    assert g.get("queda guardado") == {"digest": {"email": False}}
+    g.save(
+        "en un mismo pedido vale la última: restablecer después de guardar",
+        [("digest", "push", True), ("digest", "push", None)],
+    )
+    assert g.get("no queda") == {"digest": {"email": False}}
+    g.save("lo de un ámbito", [("digest", "email", True)], scope="x")
+    g.save("restablecer sin ámbito no toca el ámbito", [("digest", "email", None)])
+    assert g.get("sin ámbito, vacío") == {}
+    assert g.get("el ámbito sigue igual", scope="x") == {"digest": {"email": True}}
+    g.save("lo de otra persona", [("digest", "email", True)], recipient="beto")
+    g.save("restablecer en el ámbito no toca a otra persona", [("digest", "email", None)], scope="x")
+    assert g.get("el ámbito, vacío", scope="x") == {}
+    assert g.get("beto sigue igual", recipient="beto") == {"digest": {"email": True}}
+    return vector("preferencias-guardadas/restablecer", "preferencias-guardadas", g.steps)
 
 
 def guardadas_aislamiento() -> dict:
@@ -1845,7 +1893,9 @@ class Recorrido:
             {"note": note, "op": "quiet", "recipient_id": recipient, "setting": setting, "expect": None}
         )
 
-    def save(self, note: str, changes: list[tuple[str, str, bool]], recipient="ana", scope=None) -> None:
+    def save(
+        self, note: str, changes: list[tuple[str, str, bool | None]], recipient="ana", scope=None
+    ) -> None:
         self.prefs.save(note, changes, recipient, scope)
         self.steps.append(self.prefs.steps.pop())
 
@@ -2021,6 +2071,11 @@ def recorrido_basico() -> dict:
         "push",
         "sms",
     ]
+    r.save(
+        "ana restablece el email y el sms de la actividad",
+        [("activity", "email", None), ("activity", "sms", None)],
+    )
+    assert r.notify("lo restablecido vuelve a la política", comment, "n8", 8000)["attempted"] == ["push"]
     return recorrido_vector("recorrido/basico", r)
 
 
@@ -2710,7 +2765,13 @@ class Servidor:
                 e = result["error"]
                 return falla(422, e["reason"], category=e["category"], channel=e["channel"])
             for change in result["changes"]:
-                guardado.setdefault(change["category"], {})[change["channel"]] = change["enabled"]
+                celdas = guardado.setdefault(change["category"], {})
+                if change["enabled"] is None:
+                    celdas.pop(change["channel"], None)
+                    if not celdas:
+                        del guardado[change["category"]]
+                else:
+                    celdas[change["channel"]] = change["enabled"]
         return ok({"categories": matrix_for(self.policy, guardado, self.available)})
 
     def horario(self, who, method, body, raw) -> dict:
@@ -2917,9 +2978,17 @@ def http_preferencias() -> dict:
     assert code_of(p.req("sin persona", "GET", "/preferences", who=None)) == (401, "unauthenticated")
     assert code_of(p.req("no se borra", "DELETE", "/preferences")) == (405, "method_not_allowed")
     r = p.req("la matriz de quien nunca cambió nada", "GET", "/preferences")
-    assert r["body"]["categories"]["activity"]["email"] == {"enabled": False, "locked": False}
+    assert r["body"]["categories"]["activity"]["email"] == {
+        "enabled": False,
+        "locked": False,
+        "overridden": False,
+    }
     r = p.req("un cambio", "PATCH", "/preferences", body={"activity": {"email": True}})
-    assert r["body"]["categories"]["activity"]["email"] == {"enabled": True, "locked": False}
+    assert r["body"]["categories"]["activity"]["email"] == {
+        "enabled": True,
+        "locked": False,
+        "overridden": True,
+    }
     r = p.req("queda guardado", "GET", "/preferences")
     assert r["body"]["categories"]["activity"]["email"]["enabled"] is True
     r = p.req("los ámbitos no se heredan", "GET", "/preferences", [("scope", "acme")])
@@ -2973,6 +3042,29 @@ def http_preferencias() -> dict:
     ]:
         assert code_of(p.req(note, "PATCH", "/preferences", **kwargs)) == (400, "invalid_body"), note
     assert p.req("un pedido vacío es válido", "PATCH", "/preferences", body={})["status"] == 200
+    r = p.req("restablecer con `null`", "PATCH", "/preferences", body={"activity": {"email": None}})
+    assert r["body"]["categories"]["activity"]["email"] == {
+        "enabled": False,
+        "locked": False,
+        "overridden": False,
+    }
+    r = p.req("en el ámbito, lo cambiado está `overridden`", "GET", "/preferences", [("scope", "acme")])
+    assert r["body"]["categories"]["invitations"]["email"]["overridden"] is True
+    r = p.req(
+        "restablecer en un ámbito",
+        "PATCH",
+        "/preferences",
+        [("scope", "acme")],
+        body={"invitations": {"email": None}},
+    )
+    assert r["body"]["categories"]["invitations"]["email"] == {
+        "enabled": True,
+        "locked": False,
+        "overridden": False,
+    }
+    assert p.req(
+        "restablecer una celda bloqueada", "PATCH", "/preferences", body={"security": {"email": None}}
+    )["body"]["error"] == {"code": "locked", "category": "security", "channel": "email"}
     return p.vector("http/preferencias")
 
 
@@ -3036,6 +3128,7 @@ ALL = [
     bandeja_personas,
     guardadas_basico,
     guardadas_aislamiento,
+    guardadas_restablecer,
     recorrido_basico,
     recorrido_fallas,
     recorrido_duplicados,
