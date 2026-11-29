@@ -9,8 +9,8 @@ La versión 0 es un borrador y puede cambiar sin aviso. Cubre siete cosas:
 
 - **Por qué canales sale un aviso y qué puede cambiar el usuario**: la política, la resolución de
   canales, la matriz efectiva y el cambio de preferencias.
-- **Cómo se arma un aviso**: las plantillas, el catálogo de tipos y el paso de un evento a un
-  aviso listo para guardar.
+- **Cómo se arma un aviso**: las plantillas, el catálogo de tipos, los idiomas, el texto propio
+  de cada canal y el paso de un evento a un aviso listo para guardar.
 - **La bandeja**: guardar un aviso sin duplicarlo, listarlo por páginas, contar los no leídos,
   marcarlos como leídos, y borrarlos o dejarlos vencer, sobre cualquier base.
 - **Las preferencias guardadas**: dónde queda lo que cambió cada persona, sobre cualquier base.
@@ -249,12 +249,15 @@ Un catálogo es **válido** contra una política cuando:
 2. Cada clave es un **identificador de tipo**: segmentos separados por puntos, cada uno con la
    forma `[a-z][a-z0-9_-]*`, y hasta 128 caracteres en total.
 3. Cada entrada es un objeto que sólo tiene `category`, `title` y, opcionalmente, `body`,
-   `audience` y `ttl_seconds`.
+   `audience`, `ttl_seconds`, `default_locale` y `channels`.
 4. `category` es una categoría de la política.
-5. `title` es una plantilla válida y no vacía. `body`, si está, es una plantilla válida.
+5. `title` es un texto (ver [Idiomas](#idiomas)) cuyas plantillas son válidas y no vacías.
+   `body`, si está, es un texto cuyas plantillas son válidas.
 6. `audience`, si está, es `person` o `group`.
 7. `ttl_seconds`, si está, es un entero de 1 a 2147483647 (no un booleano ni un número con
    decimales).
+8. Los idiomas cumplen las reglas de [Idiomas](#idiomas).
+9. `channels`, si está, cumple las reglas de [Texto por canal](#texto-por-canal).
 
 Un port rechaza un catálogo inválido al cargarlo, antes de armar ningún aviso.
 
@@ -276,6 +279,79 @@ miembros. Las preferencias y el horario de no molestar de un grupo son los guard
 Un mismo hecho puede interesarle a una persona y a un grupo: son dos tipos, uno de cada
 audiencia, y quien emite elige cuál manda o manda los dos.
 
+### Idiomas
+
+Un **texto** del catálogo (`title`, `body`, y los de cada canal) es una plantilla o un objeto que
+va de un **idioma** a una plantilla:
+
+```json
+{
+  "comments.new": {
+    "category": "activity",
+    "title": { "es": "{author} comentó", "en": "{author} commented" },
+    "default_locale": "es"
+  }
+}
+```
+
+- Un idioma es un identificador opaco: texto de 1 a 35 caracteres, con letras ASCII, dígitos y
+  guiones. **Se compara exacto**: `es-AR` y `es` son idiomas distintos, y `ES` no es `es`. El spec
+  no negocia etiquetas ni recorta regiones, porque cada lenguaje lo hace distinto.
+- Una entrada es **traducida** si alguno de sus textos es un objeto. Una entrada traducida tiene
+  `default_locale`, y todos sus textos son objetos con exactamente los mismos idiomas, entre ellos
+  `default_locale`. Una entrada que no es traducida no tiene `default_locale`.
+- Cuál es el idioma por defecto lo decide quien escribe el catálogo: el spec no elige uno.
+
+El idioma de un aviso se elige al armarlo, con la lista de idiomas de quien lo recibe, en orden de
+preferencia:
+
+```text
+si la entrada no es traducida:   el aviso no tiene idioma (nulo)
+si no: el primer idioma de la lista que la entrada tiene, o default_locale si ninguno
+```
+
+**El aviso se redacta y se guarda en ese idioma, y lo guarda en `locale`.** Lo que se lee de la
+bandeja ya está redactado: verlo en otro idioma no cambia lo guardado, y borrar una traducción del
+catálogo no rompe los avisos viejos.
+
+### Texto por canal
+
+`channels` le da a un canal un texto propio para ese tipo, en lugar del de la bandeja:
+
+```json
+{
+  "comments.new": {
+    "category": "activity",
+    "title": "{author} comentó en {document}",
+    "channels": { "sms": { "title": "{author} comentó" } }
+  }
+}
+```
+
+- Cada clave es un canal de la categoría en la política, que no es `inapp`.
+- Cada valor es un objeto con `title`, `body` o los dos, y nada más. Son textos como los de la
+  entrada: un `title` no puede quedar vacío, y en una entrada traducida son objetos con los
+  mismos idiomas.
+- Lo que el canal no redefine es lo de la bandeja: con sólo `title`, el cuerpo es el del aviso.
+
+`render_for_channel(catálogo, aviso, canal)` devuelve el título y el cuerpo que recibe ese canal:
+
+```text
+variante = catálogo[aviso.type].channels[canal], si existe
+si no hay variante: devolver el título y el cuerpo del aviso
+idioma = aviso.locale si la variante lo tiene, si no default_locale
+título = la variante redactada con aviso.payload, o el título del aviso si no la redefine
+cuerpo = ídem con el cuerpo
+si algo no se puede redactar, o el tipo ya no está en el catálogo:
+    devolver el título y el cuerpo del aviso
+```
+
+- **Se redacta al entregar, con el payload guardado.** Por eso un aviso viejo usa el texto del
+  catálogo de hoy. Si el catálogo cambió y ya no se puede redactar, vale el texto de la bandeja:
+  una entrega nunca falla por un texto.
+- El recorrido le pasa al canal el aviso con ese título y ese cuerpo. El aviso guardado no
+  cambia.
+
 ### Vencimiento
 
 `ttl_seconds` dice cuánto vive un aviso de ese tipo en la bandeja: el aviso **vence** a los
@@ -285,8 +361,9 @@ escribe el catálogo.
 
 ## Armado del aviso
 
-`build_notification(catálogo, evento)` convierte un evento en un aviso listo para guardar, o lo
-rechaza.
+`build_notification(catálogo, evento, idiomas)` convierte un evento en un aviso listo para
+guardar, o lo rechaza. `idiomas` es la lista de idiomas de quien lo recibe, en orden; puede estar
+vacía.
 
 El **evento** es lo que manda quien emite:
 
@@ -309,9 +386,13 @@ Las revisiones van en este orden, y la primera que falla corta:
 | 4. Se arma el título | `missing_variable`, `invalid_variable` | la variable |
 | 5. El título no queda vacío | `empty_title` | nulo |
 | 6. Se arma el cuerpo, si el tipo lo tiene | `missing_variable`, `invalid_variable` | la variable |
+| 7. Se arman los textos de cada canal, en orden de canal y título antes que cuerpo | `missing_variable`, `invalid_variable` | la variable |
 
 - **Un campo desconocido se rechaza.** Un `dedup_key` mal escrito no puede perderse en silencio y
   dejar pasar duplicados.
+- Las plantillas que se arman son las del idioma elegido. El paso 7 sólo revisa que se puedan
+  armar: el texto de un canal no se guarda. Así un evento que no alcanza para algún canal se
+  rechaza al avisar y no al entregar.
 - **Vacío** quiere decir sin ningún carácter que no sea espacio (U+0020), tabulación, salto de
   línea o retorno de carro. La lista es fija porque "espacio" no significa lo mismo en cada
   lenguaje.
@@ -319,8 +400,8 @@ Las revisiones van en este orden, y la primera que falla corta:
   dejando el campo afuera, de una sola forma.
 
 El **aviso armado** tiene `recipient_id`, `type`, `category` (la del catálogo), `title`, `body`
-(nulo si el tipo no tiene cuerpo), `action_url`, `payload`, `scope` y `dedupe_key`, con los
-opcionales ausentes en nulo.
+(nulo si el tipo no tiene cuerpo), `action_url`, `payload`, `scope`, `dedupe_key` y `locale` (el
+idioma elegido, o nulo si la entrada no es traducida), con los opcionales ausentes en nulo.
 
 - **No tiene identificador ni fecha.** Los pone quien guarda.
 - **El payload se guarda entero**, también lo que las plantillas no usaron: permite volver a
@@ -492,7 +573,8 @@ Para resolver los canales de un aviso, se le pasa a `resolve_channels` lo que de
 
 `notify(evento, id, created_at, miembros)` es la operación que usa quien quiere avisarle algo a
 alguien. Trabaja con lo que una instalación tiene configurado: una política, un catálogo, un
-almacén de avisos, un almacén de preferencias y una lista de canales de entrega. Puede tener
+almacén de avisos, un almacén de preferencias y una lista de canales de entrega. Puede tener una función de **idiomas**, `idiomas(recipient_id, ámbito)`, que devuelve la lista de
+idiomas de esa persona o grupo en orden de preferencia; sin ella, la lista es vacía. Puede tener
 además una función de **disponibilidad**, `disponibles(recipient_id, ámbito)`, que dice qué
 canales tiene cada destinatario: los que activó y para los que hay a dónde mandar.
 
@@ -501,21 +583,23 @@ una copia en su bandeja, cada uno con el `id` que va a tener su copia. Puede fal
 vacía.
 
 ```text
-1. aviso = build_notification(catálogo, evento)        si se rechaza, termina: no se guardó nada
-2. revisar los miembros                                si se rechaza, termina: no se guardó nada
+1. aviso = build_notification(catálogo, evento, idiomas(recipient_id, ámbito))
+                                                       si se rechaza, termina: no se guardó nada
+2. revisar los miembros, y armar la copia de cada uno:
+       build_notification(catálogo, evento con el recipient_id del miembro, idiomas(miembro, ámbito))
+                                                       si se rechaza, termina: no se guardó nada
 3. expires_at = created_at + ttl_seconds del tipo, o nulo si el tipo no vence
    guardado = almacén.add(aviso, id, created_at, expires_at)   si se rechaza, termina
 4. si no se creó (la clave ya existía):
        devolver el aviso que había, sin copias ni entregas
 5. para cada miembro, en el orden en que vienen:
-       copia = el aviso, con el recipient_id del miembro
-       almacén.add(copia, id del miembro, created_at, expires_at)   si se rechaza, termina
+       almacén.add(su copia, id del miembro, created_at, expires_at)   si se rechaza, termina
 6. overrides = preferencias.get_overrides(recipient_id, ámbito del aviso)
 7. canales = resolve_channels(política, categoría, overrides, configurados ∩ disponibles)
 8. en_silencio = el destinatario está ahora en su horario de no molestar
 9. para cada canal, en orden por punto de código:
        si en_silencio y la celda no es `urgent`: anotar `silenced`, sin intentar la entrega
-       si no: intentar la entrega y anotar el resultado
+       si no: intentar la entrega con el texto de render_for_channel y anotar el resultado
 10. devolver el aviso, que se creó, las copias y el resultado de cada canal
 ```
 
@@ -527,8 +611,8 @@ Los miembros se rechazan con `invalid_field` y `members` de detalle cuando:
 
 Reglas de las copias:
 
-- **Una copia es un aviso más en la bandeja del miembro**: mismo tipo, categoría, textos,
-  `action_url`, payload, ámbito y `dedupe_key`, y las mismas fechas. Se lista, se cuenta y se marca
+- **Una copia es un aviso más en la bandeja del miembro**: mismo tipo, categoría, `action_url`,
+  payload, ámbito y `dedupe_key`, y las mismas fechas. Se redacta en el idioma del miembro. Se lista, se cuenta y se marca
   como leída como cualquier otro.
 - **Una copia no se entrega.** El aviso ya salió por los canales del grupo; mandarlo además a
   cada miembro es lo que la audiencia `group` evita. Por eso no se miran las preferencias ni el
@@ -800,7 +884,7 @@ y cambia en cualquier momento.
   "id": "n1", "type": "comments.new", "category": "activity",
   "title": "Ana comentó en Presupuesto", "body": null, "action_url": "/docs/7",
   "payload": {"author": "Ana"}, "scope": "acme",
-  "created_at": "2026-11-20T13:05:00.000Z", "expires_at": null, "read_at": null
+  "locale": "es", "created_at": "2026-11-20T13:05:00.000Z", "expires_at": null, "read_at": null
 }
 ```
 
@@ -953,7 +1037,8 @@ casos.
 | `preferencias` | cambio de preferencias | `patch`, `available`, `expect` |
 | `plantilla` | plantillas | `template`, `payload`, `expect` |
 | `catalogo` | validación del catálogo | `catalog`, `valid` |
-| `aviso` | armado del aviso | `event`, `expect` |
+| `aviso` | armado del aviso | `event`, `locales` (opcional), `expect` |
+| `aviso-canal` | el texto de cada canal | `notification`, `channel`, `expect` |
 | `bandeja` | la bandeja sobre un almacén | secuencia de pasos (ver abajo) |
 | `preferencias-guardadas` | las preferencias sobre un almacén | secuencia de pasos (ver abajo) |
 | `recorrido` | el recorrido completo | secuencia de pasos (ver abajo) |
@@ -967,7 +1052,7 @@ casos.
 | `registro` | el registro de entregas sobre un almacén | secuencia de pasos (ver abajo) |
 
 Los vectores de `canales`, `matriz`, `preferencias` y `catalogo` llevan la `policy` una vez por
-archivo; los de `aviso` llevan además el `catalog`.
+archivo; los de `aviso` y `aviso-canal` llevan además el `catalog`.
 
 Los vectores de `bandeja`, `preferencias-guardadas`, `silencio-guardado`, `registro`, `recorrido` y
 `http` no tienen `cases` sino `steps`: una secuencia
@@ -1004,6 +1089,10 @@ que es lo que la operación devuelve, o `{"error": motivo}` cuando la rechaza.
   `outcomes`, cuyo `expect` es la lista de `(notification_id, channel, outcome)` y `attempted`; y
   `log`, con `id`, cuyo `expect` son las entradas del aviso sin `provider_message_id` ni `error`.
   Con despacho, el `expect` de cada `notify` trae además `dispatched`: si se llamó a `dispatch`.
+  Un vector de recorrido puede traer `locales`: de cada `recipient_id` a su lista de idiomas (la
+  función de idiomas; quien no está tiene la lista vacía). En un vector con `locales`, el `expect`
+  de cada `notify` y `deliver` que entrega trae además `texts`: de cada canal intentado al `title`
+  y `body` que recibió.
 - En `http`, el vector trae la `policy` y los canales disponibles (`available`), y el adaptador
   arranca con un almacén de avisos, uno de preferencias y uno de horarios, vacíos. `op` es `add`
   (guarda un aviso directo en el almacén, como en `bandeja`) o `request`: un pedido con `as` (lo

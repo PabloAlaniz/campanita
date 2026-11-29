@@ -5,7 +5,7 @@ No conoce la base, el canal ni la superficie que muestra la bandeja: eso son
 puertos (`campanita.ports`).
 """
 
-from ._catalog import Catalog, Draft, TypeSpec, build_notification, parse_catalog
+from ._catalog import Catalog, Draft, TypeSpec, build_notification, parse_catalog, render_for_channel
 from ._channels import effective_matrix, resolve_channels, validate_patch
 from ._inbox import AddResult, Cursor, FeedPage, FeedQuery, Notification, StoreError, StoreReason
 from ._notify import InvalidChannels, Notifier, NotifyResult, RetryResult
@@ -72,6 +72,7 @@ __all__ = [
     "parse_catalog",
     "parse_policy",
     "parse_quiet_hours",
+    "render_for_channel",
     "render_template",
     "resolve_channels",
     "validate_patch",

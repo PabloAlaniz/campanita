@@ -45,11 +45,12 @@ CREATE TABLE IF NOT EXISTS {table} (
     dedupe_key    TEXT,
     created_at_ms INTEGER NOT NULL,
     read_at_ms    INTEGER,
-    expires_at_ms INTEGER
+    expires_at_ms INTEGER,
+    locale        TEXT
 );
 """
-# Los índices van aparte: una tabla de una versión anterior recibe antes la
-# columna `expires_at_ms` (ver `create_schema`).
+# Los índices van aparte: una tabla de una versión anterior recibe antes las
+# columnas que le faltan (ver `create_schema`).
 _INDEXES = """
 CREATE INDEX IF NOT EXISTS {table}_exp
     ON {table} (expires_at_ms, id) WHERE expires_at_ms IS NOT NULL;
@@ -60,8 +61,10 @@ CREATE INDEX IF NOT EXISTS {table}_feed
 """
 _COLUMNS = (
     "id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key,"
-    " created_at_ms, read_at_ms, expires_at_ms"
+    " created_at_ms, read_at_ms, expires_at_ms, locale"
 )
+#: Las columnas que se agregaron después de la primera versión, con su tipo.
+_ADDED = (("expires_at_ms", "INTEGER"), ("locale", "TEXT"))
 
 
 class SqliteStore:
@@ -76,13 +79,14 @@ class SqliteStore:
     def create_schema(self) -> None:
         """Crea la tabla y los índices si no existen.
 
-        A una tabla de una versión anterior le agrega la columna `expires_at_ms`.
+        A una tabla de una versión anterior le agrega las columnas que le faltan.
         """
         self._db.executescript(_SCHEMA.format(table=self._table))
         columns = {row[1] for row in self._db.execute(f"PRAGMA table_info({self._table})")}
-        if "expires_at_ms" not in columns:
-            self._db.execute(f"ALTER TABLE {self._table} ADD COLUMN expires_at_ms INTEGER")
-            self._db.commit()
+        for column, kind in _ADDED:
+            if column not in columns:
+                self._db.execute(f"ALTER TABLE {self._table} ADD COLUMN {column} {kind}")
+                self._db.commit()
         self._db.executescript(_INDEXES.format(table=self._table))
 
     async def add(
@@ -104,7 +108,7 @@ class SqliteStore:
             try:
                 self._db.execute(
                     f"INSERT INTO {self._table} ({_COLUMNS})"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
                     (
                         item.id,
                         item.recipient_id,
@@ -118,6 +122,7 @@ class SqliteStore:
                         item.dedupe_key,
                         to_ms(item.created_at),
                         None if item.expires_at is None else to_ms(item.expires_at),
+                        item.locale,
                     ),
                 )
             except sqlite3.IntegrityError as error:
@@ -253,6 +258,7 @@ def _row(row: tuple[object, ...]) -> Notification:
         created,
         read,
         expires,
+        locale,
     ) = row
     return Notification(
         id=str(id),
@@ -268,6 +274,7 @@ def _row(row: tuple[object, ...]) -> Notification:
         created_at=from_ms(int(str(created))),
         read_at=None if read is None else from_ms(int(str(read))),
         expires_at=None if expires is None else from_ms(int(str(expires))),
+        locale=None if locale is None else str(locale),
     )
 
 

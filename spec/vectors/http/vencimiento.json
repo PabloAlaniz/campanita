@@ -70,7 +70,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "n1",
    "at_ms": 1000,
@@ -88,6 +89,7 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
      "expires_at_ms": 103000,
      "read_at_ms": null
@@ -106,7 +108,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "n2",
    "at_ms": 2000,
@@ -123,6 +126,7 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 2000,
      "expires_at_ms": null,
      "read_at_ms": null
@@ -141,7 +145,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "read-all",
    "at_ms": 3000,
@@ -158,6 +163,7 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 3000,
      "expires_at_ms": null,
      "read_at_ms": null
@@ -176,7 +182,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "b1",
    "at_ms": 4000,
@@ -193,6 +200,7 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 4000,
      "expires_at_ms": null,
      "read_at_ms": null
@@ -220,6 +228,7 @@
        "action_url": null,
        "payload": {},
        "scope": null,
+       "locale": null,
        "created_at": "1970-01-01T00:00:03.000Z",
        "expires_at": null,
        "read_at": null
@@ -233,6 +242,7 @@
        "action_url": null,
        "payload": {},
        "scope": null,
+       "locale": null,
        "created_at": "1970-01-01T00:00:02.000Z",
        "expires_at": null,
        "read_at": null
@@ -246,6 +256,7 @@
        "action_url": null,
        "payload": {},
        "scope": null,
+       "locale": null,
        "created_at": "1970-01-01T00:00:01.000Z",
        "expires_at": "1970-01-01T00:01:43.000Z",
        "read_at": null
@@ -292,6 +303,7 @@
        "action_url": null,
        "payload": {},
        "scope": null,
+       "locale": null,
        "created_at": "1970-01-01T00:00:03.000Z",
        "expires_at": null,
        "read_at": null
@@ -305,6 +317,7 @@
        "action_url": null,
        "payload": {},
        "scope": null,
+       "locale": null,
        "created_at": "1970-01-01T00:00:02.000Z",
        "expires_at": null,
        "read_at": null
@@ -518,6 +531,7 @@
        "action_url": null,
        "payload": {},
        "scope": null,
+       "locale": null,
        "created_at": "1970-01-01T00:00:04.000Z",
        "expires_at": null,
        "read_at": null

@@ -53,7 +53,7 @@ _QUIET_HOURS = "campanita_quiet_hours"
 _DELIVERIES = "campanita_deliveries"
 _COLUMNS = (
     "id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key,"
-    " created_at_ms, read_at_ms, expires_at_ms"
+    " created_at_ms, read_at_ms, expires_at_ms, locale"
 )
 
 
@@ -117,10 +117,12 @@ def postgres_schema(
     dedupe_key    TEXT,
     created_at_ms BIGINT NOT NULL,
     read_at_ms    BIGINT,
-    expires_at_ms BIGINT
+    expires_at_ms BIGINT,
+    locale        TEXT
 )""",
-        # Para una tabla de una versión anterior, que no tenía la columna.
-        f"ALTER TABLE {n} ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT",
+        # Para una tabla de una versión anterior, que no tenía las columnas.
+        f"ALTER TABLE {n} ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT,"
+        " ADD COLUMN IF NOT EXISTS locale TEXT",
         f"CREATE UNIQUE INDEX IF NOT EXISTS {n}_dedupe ON {n} (recipient_id, dedupe_key)"
         " WHERE dedupe_key IS NOT NULL",
         f"CREATE INDEX IF NOT EXISTS {n}_feed ON {n} (recipient_id, created_at_ms DESC, id DESC)",
@@ -217,7 +219,7 @@ class PostgresStore(_Base):
             # espera a que termine, así que la búsqueda de abajo encuentra su aviso.
             await cursor.execute(
                 f"INSERT INTO {self._table} ({_COLUMNS})"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s) ON CONFLICT DO NOTHING",
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s) ON CONFLICT DO NOTHING",
                 (
                     item.id,
                     item.recipient_id,
@@ -231,6 +233,7 @@ class PostgresStore(_Base):
                     item.dedupe_key,
                     to_ms(item.created_at),
                     None if item.expires_at is None else to_ms(item.expires_at),
+                    item.locale,
                 ),
             )
             if cursor.rowcount > 0:
@@ -377,6 +380,7 @@ def _row(row: tuple[Any, ...]) -> Notification:
         created,
         read,
         expires,
+        locale,
     ) = row
     return Notification(
         id=id,
@@ -392,6 +396,7 @@ def _row(row: tuple[Any, ...]) -> Notification:
         created_at=from_ms(int(created)),
         read_at=None if read is None else from_ms(int(read)),
         expires_at=None if expires is None else from_ms(int(expires)),
+        locale=locale,
     )
 
 

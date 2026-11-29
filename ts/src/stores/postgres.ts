@@ -74,7 +74,7 @@ const PREFERENCES = 'campanita_preferences';
 const QUIET_HOURS = 'campanita_quiet_hours';
 const DELIVERIES = 'campanita_deliveries';
 const COLUMNS =
-  'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms, expires_at_ms';
+  'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms, expires_at_ms, locale';
 
 function checkTable(table: string): string {
   if (!TABLE.test(table)) {
@@ -130,10 +130,11 @@ export function postgresSchema(
   dedupe_key    TEXT,
   created_at_ms BIGINT NOT NULL,
   read_at_ms    BIGINT,
-  expires_at_ms BIGINT
+  expires_at_ms BIGINT,
+  locale        TEXT
 )`,
-    // Para una tabla de una versión anterior, que no tenía la columna.
-    `ALTER TABLE ${n} ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT`,
+    // Para una tabla de una versión anterior, que no tenía las columnas.
+    `ALTER TABLE ${n} ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT, ADD COLUMN IF NOT EXISTS locale TEXT`,
     `CREATE UNIQUE INDEX IF NOT EXISTS ${n}_dedupe ON ${n} (recipient_id, dedupe_key) WHERE dedupe_key IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS ${n}_feed ON ${n} (recipient_id, created_at_ms DESC, id DESC)`,
     `CREATE INDEX IF NOT EXISTS ${n}_exp ON ${n} (expires_at_ms, id) WHERE expires_at_ms IS NOT NULL`,
@@ -192,6 +193,7 @@ interface Row {
   created_at_ms: string | number | bigint;
   read_at_ms: string | number | bigint | null;
   expires_at_ms: string | number | bigint | null;
+  locale: string | null;
 }
 
 function fromRow(row: Row): Notification {
@@ -209,6 +211,7 @@ function fromRow(row: Row): Notification {
     createdAt: new Date(Number(row.created_at_ms)),
     readAt: row.read_at_ms === null ? null : new Date(Number(row.read_at_ms)),
     expiresAt: row.expires_at_ms == null ? null : new Date(Number(row.expires_at_ms)),
+    locale: row.locale ?? null,
   };
 }
 
@@ -251,7 +254,7 @@ export class PostgresStore implements NotificationStore {
     // inserta. Si otro pedido está guardando la misma clave, Postgres espera a
     // que termine, así que la búsqueda de abajo encuentra su aviso.
     const inserted = await this.#db.query(
-      `INSERT INTO ${this.#table} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $12) ON CONFLICT DO NOTHING`,
+      `INSERT INTO ${this.#table} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $12, $13) ON CONFLICT DO NOTHING`,
       [
         options.id,
         draft.recipientId,
@@ -265,6 +268,7 @@ export class PostgresStore implements NotificationStore {
         draft.dedupeKey,
         createdAtMs,
         expiresAtMs,
+        draft.locale ?? null,
       ],
     );
     if (changed(inserted) > 0) {
@@ -276,6 +280,7 @@ export class PostgresStore implements NotificationStore {
         createdAt: new Date(createdAtMs),
         readAt: null,
         expiresAt: expiresAtMs === null ? null : new Date(expiresAtMs),
+        locale: draft.locale ?? null,
       };
       return { notification, created: true };
     }

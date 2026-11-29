@@ -41,6 +41,7 @@ export function notificationToWire(item: Notification): Wire {
     payload: item.payload,
     scope: item.scope,
     dedupe_key: item.dedupeKey,
+    locale: item.locale ?? null,
     created_at_ms: item.createdAt.getTime(),
     expires_at_ms: item.expiresAt == null ? null : item.expiresAt.getTime(),
     read_at_ms: item.readAt === null ? null : item.readAt.getTime(),
@@ -58,6 +59,7 @@ function draftFromWire(wire: Wire): Draft {
     payload: wire['payload'] as Record<string, unknown>,
     scope: wire['scope'] as string | null,
     dedupeKey: wire['dedupe_key'] as string | null,
+    locale: (wire['locale'] ?? null) as string | null,
   };
 }
 

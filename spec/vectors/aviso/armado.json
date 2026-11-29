@@ -103,7 +103,8 @@
       "inviter": "Ana"
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -134,7 +135,8 @@
       "inviter": "Ana"
      },
      "scope": "org-7",
-     "dedupe_key": "inv-42"
+     "dedupe_key": "inv-42",
+     "locale": null
     }
    }
   },
@@ -165,7 +167,8 @@
       "inviter": "Ana"
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -191,7 +194,8 @@
       "device": "Firefox"
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -231,7 +235,8 @@
       ]
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -257,7 +262,8 @@
       "count": 12
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -285,7 +291,8 @@
       "body": "«Listo»"
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -313,7 +320,8 @@
       "body": ""
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -334,7 +342,8 @@
      "action_url": null,
      "payload": {},
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -363,7 +372,8 @@
       "inviter": "Ana"
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -391,7 +401,8 @@
       "inviter": "Ana"
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },
@@ -881,7 +892,8 @@
       "body": "x"
      },
      "scope": null,
-     "dedupe_key": null
+     "dedupe_key": null,
+     "locale": null
     }
    }
   },

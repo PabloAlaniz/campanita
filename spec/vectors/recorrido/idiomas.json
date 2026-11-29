@@ -1,0 +1,464 @@
+{
+ "spec": "0",
+ "id": "recorrido/idiomas",
+ "kind": "recorrido",
+ "policy": {
+  "security": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": true,
+    "locked": true
+   },
+   "sms": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "activity": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": false
+   },
+   "push": {
+    "default": true
+   },
+   "sms": {
+    "default": false
+   }
+  },
+  "digest": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   },
+   "email": {
+    "default": true
+   }
+  },
+  "quiet": {
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  }
+ },
+ "catalog": {
+  "login.new": {
+   "category": "security",
+   "title": "Nuevo inicio de sesión desde {device}"
+  },
+  "comment.new": {
+   "category": "activity",
+   "title": {
+    "es": "{author} comentó",
+    "en": "{author} commented"
+   },
+   "body": {
+    "es": "{excerpt}",
+    "en": "{excerpt}"
+   },
+   "default_locale": "es",
+   "channels": {
+    "email": {
+     "title": {
+      "es": "Nuevo comentario de {author}",
+      "en": "New comment from {author}"
+     }
+    }
+   }
+  },
+  "digest.weekly": {
+   "category": "digest",
+   "title": "Tu resumen de la semana"
+  },
+  "note.saved": {
+   "category": "quiet",
+   "title": "Nota guardada"
+  },
+  "report.ready": {
+   "category": "digest",
+   "title": {
+    "es": "Informe listo: {name}",
+    "en": "Report ready: {name}"
+   },
+   "default_locale": "es",
+   "audience": "group"
+  }
+ },
+ "channels": [
+  "email",
+  "push",
+  "sms"
+ ],
+ "locales": {
+  "ana": [
+   "en",
+   "es"
+  ],
+  "beto": [
+   "fr"
+  ],
+  "equipo": [
+   "es"
+  ]
+ },
+ "steps": [
+  {
+   "note": "se redacta en el idioma de quien recibe y se guarda",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    }
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto commented",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "en",
+     "created_at_ms": 1000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "push"
+    ],
+    "deliveries": {
+     "push": "sent"
+    },
+    "texts": {
+     "push": {
+      "title": "Beto commented",
+      "body": "Hola"
+     }
+    }
+   }
+  },
+  {
+   "note": "ana pide también email",
+   "op": "save",
+   "recipient_id": "ana",
+   "scope": null,
+   "changes": [
+    {
+     "category": "activity",
+     "channel": "email",
+     "enabled": true
+    }
+   ],
+   "expect": null
+  },
+  {
+   "note": "cada canal recibe su texto; el que no tiene, el de la bandeja",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    }
+   },
+   "id": "n2",
+   "at_ms": 2000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n2",
+     "recipient_id": "ana",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto commented",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "en",
+     "created_at_ms": 2000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "email",
+     "push"
+    ],
+    "deliveries": {
+     "email": "sent",
+     "push": "sent"
+    },
+    "texts": {
+     "email": {
+      "title": "New comment from Beto",
+      "body": "Hola"
+     },
+     "push": {
+      "title": "Beto commented",
+      "body": "Hola"
+     }
+    }
+   }
+  },
+  {
+   "note": "un idioma que el catálogo no tiene: el de la entrada por defecto",
+   "op": "notify",
+   "event": {
+    "type": "comment.new",
+    "recipient_id": "beto",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    }
+   },
+   "id": "n3",
+   "at_ms": 3000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n3",
+     "recipient_id": "beto",
+     "type": "comment.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "Hola",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "es",
+     "created_at_ms": 3000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "push"
+    ],
+    "deliveries": {
+     "push": "sent"
+    },
+    "texts": {
+     "push": {
+      "title": "Beto comentó",
+      "body": "Hola"
+     }
+    }
+   }
+  },
+  {
+   "note": "las copias de un grupo, cada una en el idioma del miembro",
+   "op": "notify",
+   "event": {
+    "type": "report.ready",
+    "recipient_id": "equipo",
+    "payload": {
+     "name": "Marzo"
+    }
+   },
+   "id": "n4",
+   "at_ms": 4000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n4",
+     "recipient_id": "equipo",
+     "type": "report.ready",
+     "category": "digest",
+     "title": "Informe listo: Marzo",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "name": "Marzo"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "es",
+     "created_at_ms": 4000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [
+     {
+      "created": true,
+      "notification": {
+       "id": "c1",
+       "recipient_id": "ana",
+       "type": "report.ready",
+       "category": "digest",
+       "title": "Report ready: Marzo",
+       "body": null,
+       "action_url": null,
+       "payload": {
+        "name": "Marzo"
+       },
+       "scope": null,
+       "dedupe_key": null,
+       "locale": "en",
+       "created_at_ms": 4000,
+       "expires_at_ms": null,
+       "read_at_ms": null
+      }
+     },
+     {
+      "created": true,
+      "notification": {
+       "id": "c2",
+       "recipient_id": "carla",
+       "type": "report.ready",
+       "category": "digest",
+       "title": "Informe listo: Marzo",
+       "body": null,
+       "action_url": null,
+       "payload": {
+        "name": "Marzo"
+       },
+       "scope": null,
+       "dedupe_key": null,
+       "locale": "es",
+       "created_at_ms": 4000,
+       "expires_at_ms": null,
+       "read_at_ms": null
+      }
+     }
+    ],
+    "attempted": [
+     "email"
+    ],
+    "deliveries": {
+     "email": "sent"
+    },
+    "texts": {
+     "email": {
+      "title": "Informe listo: Marzo",
+      "body": null
+     }
+    }
+   },
+   "members": [
+    {
+     "recipient_id": "ana",
+     "id": "c1"
+    },
+    {
+     "recipient_id": "carla",
+     "id": "c2"
+    }
+   ]
+  },
+  {
+   "note": "sin traducir, sin idioma",
+   "op": "notify",
+   "event": {
+    "type": "login.new",
+    "recipient_id": "ana",
+    "payload": {
+     "device": "Firefox"
+    }
+   },
+   "id": "n5",
+   "at_ms": 5000,
+   "outcomes": {},
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n5",
+     "recipient_id": "ana",
+     "type": "login.new",
+     "category": "security",
+     "title": "Nuevo inicio de sesión desde Firefox",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "device": "Firefox"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": null,
+     "created_at_ms": 5000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    },
+    "copies": [],
+    "attempted": [
+     "email",
+     "sms"
+    ],
+    "deliveries": {
+     "email": "sent",
+     "sms": "sent"
+    },
+    "texts": {
+     "email": {
+      "title": "Nuevo inicio de sesión desde Firefox",
+      "body": null
+     },
+     "sms": {
+      "title": "Nuevo inicio de sesión desde Firefox",
+      "body": null
+     }
+    }
+   }
+  },
+  {
+   "note": "entregar de nuevo usa el idioma guardado",
+   "op": "deliver",
+   "id": "n2",
+   "outcomes": {},
+   "expect": {
+    "attempted": [
+     "email",
+     "push"
+    ],
+    "deliveries": {
+     "email": "sent",
+     "push": "sent"
+    },
+    "texts": {
+     "email": {
+      "title": "New comment from Beto",
+      "body": "Hola"
+     },
+     "push": {
+      "title": "Beto commented",
+      "body": "Hola"
+     }
+    }
+   }
+  }
+ ]
+}

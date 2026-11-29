@@ -38,9 +38,12 @@ class Scripted:
         self.id = channel_id
         self.answer = "sent"
         self.sent: list[str] = []
+        #: El título y el cuerpo que recibió, del último envío.
+        self.text: dict[str, Any] | None = None
 
     async def send(self, notification: Notification) -> Any:
         self.sent.append(notification.id)
+        self.text = {"title": notification.title, "body": notification.body}
         if self.answer == "throws":
             raise RuntimeError("el proveedor no responde")
         if self.answer == "garbage":
@@ -85,6 +88,7 @@ def test_recorrido(path: Path) -> None:
             delivery_log=log,
             retry_delays_ms=vector.get("retry_delays_ms", ()),
             dispatch=(lambda n: dispatched.append(n.id)) if vector.get("dispatch") else None,
+            locales=(lambda who, _scope: vector["locales"].get(who, [])) if "locales" in vector else None,
         )
         for index, step in enumerate(vector["steps"]):
             where = f"{vector['id']} paso {index} ({step['note']})"
@@ -114,6 +118,7 @@ def test_recorrido(path: Path) -> None:
             for channel in channels:
                 channel.answer = step["outcomes"].get(channel.id, "sent")
                 channel.sent.clear()
+                channel.text = None
             got: dict[str, Any]
             if step["op"] == "retry":
                 retried = await notifier.retry_due(
@@ -142,6 +147,8 @@ def test_recorrido(path: Path) -> None:
                     "attempted": [c for c, d in entregas.items() if d.outcome != "silenced"],
                     "deliveries": {c: d.outcome for c, d in entregas.items()},
                 }
+                if "locales" in vector:
+                    got["texts"] = {c.id: c.text for c in channels if c.text is not None}
                 assert got == step["expect"], where
                 assert sorted(channel.id for channel in channels if channel.sent) == sorted(
                     got["attempted"]
@@ -183,6 +190,8 @@ def test_recorrido(path: Path) -> None:
                 }
                 if vector.get("dispatch"):
                     got["dispatched"] = result.dispatched
+                if "locales" in vector:
+                    got["texts"] = {c.id: c.text for c in channels if c.text is not None}
             assert got == step["expect"], where
             # Lo que el recorrido dice que intentó es lo que los canales recibieron.
             llamados = sorted(channel.id for channel in channels if channel.sent)

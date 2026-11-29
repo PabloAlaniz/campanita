@@ -49,7 +49,7 @@ const PREFERENCES = 'campanita_preferences';
 const QUIET_HOURS = 'campanita_quiet_hours';
 const DELIVERIES = 'campanita_deliveries';
 const COLUMNS =
-  'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms, expires_at_ms';
+  'id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key, created_at_ms, read_at_ms, expires_at_ms, locale';
 
 function checkTable(table: string): string {
   if (!TABLE.test(table)) throw new TypeError('el nombre de la tabla tiene que ser un identificador');
@@ -87,7 +87,8 @@ export function d1Schema(
   dedupe_key    TEXT,
   created_at_ms INTEGER NOT NULL,
   read_at_ms    INTEGER,
-  expires_at_ms INTEGER
+  expires_at_ms INTEGER,
+  locale        TEXT
 )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS ${n}_dedupe ON ${n} (recipient_id, dedupe_key) WHERE dedupe_key IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS ${n}_feed ON ${n} (recipient_id, created_at_ms DESC, id DESC)`,
@@ -141,6 +142,7 @@ interface Row {
   created_at_ms: number;
   read_at_ms: number | null;
   expires_at_ms: number | null;
+  locale: string | null;
 }
 
 function fromRow(row: Row): Notification {
@@ -158,6 +160,7 @@ function fromRow(row: Row): Notification {
     createdAt: new Date(row.created_at_ms),
     readAt: row.read_at_ms === null ? null : new Date(row.read_at_ms),
     expiresAt: row.expires_at_ms == null ? null : new Date(row.expires_at_ms),
+    locale: row.locale ?? null,
   };
 }
 
@@ -195,7 +198,7 @@ export class D1Store implements NotificationStore {
 
   /**
    * Crea la tabla y los índices si no existen. A una tabla de una versión
-   * anterior le agrega la columna `expires_at_ms`.
+   * anterior le agrega las columnas que le faltan.
    */
   async createSchema(): Promise<void> {
     const [table, ...indexes] = d1Schema({ notifications: this.#table }).slice(0, 4);
@@ -203,8 +206,12 @@ export class D1Store implements NotificationStore {
     const columns = await this.#db.prepare(`SELECT name FROM pragma_table_info('${this.#table}')`).all<{
       name: string;
     }>();
-    if (!columns.results.some((column) => column.name === 'expires_at_ms')) {
-      await this.#db.prepare(`ALTER TABLE ${this.#table} ADD COLUMN expires_at_ms INTEGER`).run();
+    const have = new Set(columns.results.map((column) => column.name));
+    for (const [column, kind] of [
+      ['expires_at_ms', 'INTEGER'],
+      ['locale', 'TEXT'],
+    ] as const) {
+      if (!have.has(column)) await this.#db.prepare(`ALTER TABLE ${this.#table} ADD COLUMN ${column} ${kind}`).run();
     }
     await this.#db.batch(indexes.map((sql) => this.#db.prepare(sql)));
   }
@@ -215,7 +222,7 @@ export class D1Store implements NotificationStore {
     // Una sola sentencia: si el identificador o la clave ya existen, no
     // inserta. Así dos pedidos a la vez con la misma clave dejan un solo aviso.
     const inserted = await this.#db
-      .prepare(`INSERT INTO ${this.#table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) ON CONFLICT DO NOTHING`)
+      .prepare(`INSERT INTO ${this.#table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) ON CONFLICT DO NOTHING`)
       .bind(
         options.id,
         draft.recipientId,
@@ -229,6 +236,7 @@ export class D1Store implements NotificationStore {
         draft.dedupeKey,
         createdAtMs,
         expiresAtMs,
+        draft.locale ?? null,
       )
       .run();
     if ((inserted.meta.changes ?? 0) > 0) {
@@ -240,6 +248,7 @@ export class D1Store implements NotificationStore {
         createdAt: new Date(createdAtMs),
         readAt: null,
         expiresAt: expiresAtMs === null ? null : new Date(expiresAtMs),
+        locale: draft.locale ?? null,
       };
       return { notification, created: true };
     }

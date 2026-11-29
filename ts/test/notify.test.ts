@@ -34,10 +34,13 @@ const files = readdirSync(DIR)
 class Scripted implements DeliveryChannel {
   answer = 'sent';
   sent: string[] = [];
+  /** El título y el cuerpo que recibió, del último envío. */
+  text: { title: string; body: string | null } | null = null;
   constructor(readonly id: string) {}
 
   async send(notification: Notification): Promise<DeliveryResult> {
     this.sent.push(notification.id);
+    this.text = { title: notification.title, body: notification.body };
     if (this.answer === 'throws') throw new Error('el proveedor no responde');
     if (this.answer === 'garbage') return 'sent' as unknown as DeliveryResult;
     if (this.answer === 'unknown') return { outcome: 'delivered' } as unknown as DeliveryResult;
@@ -46,6 +49,11 @@ class Scripted implements DeliveryChannel {
 }
 
 type Step = Record<string, unknown>;
+
+/** Lo que recibió cada canal que se llamó en este paso. */
+function textsOf(channels: readonly Scripted[]): Record<string, { title: string; body: string | null }> {
+  return Object.fromEntries(channels.filter((c) => c.text !== null).map((c) => [c.id, c.text!]));
+}
 
 it('hay recorridos', () => {
   expect(files.length).toBeGreaterThanOrEqual(8);
@@ -61,6 +69,7 @@ describe('recorrido', () => {
         channels: string[];
         retry_delays_ms?: number[];
         dispatch?: boolean;
+        locales?: Record<string, string[]>;
         steps: Step[];
       };
       const policy = parsePolicy(vector.policy);
@@ -88,6 +97,7 @@ describe('recorrido', () => {
         clock: () => new Date(clock),
         ...(log === undefined ? {} : { deliveryLog: log, retryDelaysMs: vector.retry_delays_ms! }),
         ...(vector.dispatch ? { dispatch: (n: Notification) => dispatched.push(n.id) } : {}),
+        ...(vector.locales ? { locales: (who: string) => vector.locales![who] ?? [] } : {}),
       });
 
       for (const [index, step] of vector.steps.entries()) {
@@ -122,6 +132,7 @@ describe('recorrido', () => {
         for (const channel of channels) {
           channel.answer = Object.hasOwn(outcomes, channel.id) ? outcomes[channel.id]! : 'sent';
           channel.sent = [];
+          channel.text = null;
         }
         let got: Record<string, unknown>;
         if (step['op'] === 'retry') {
@@ -149,6 +160,7 @@ describe('recorrido', () => {
             attempted: [...deliveries].filter(([, d]) => d.outcome !== 'silenced').map(([id]) => id),
             deliveries: Object.fromEntries([...deliveries].map(([id, d]) => [id, d.outcome])),
           };
+          if (vector.locales) got['texts'] = textsOf(channels);
           expect(got, where).toEqual(step['expect']);
           const called = channels.filter((channel) => channel.sent.length > 0).map((channel) => channel.id);
           expect(called.sort(), where).toEqual([...(got['attempted'] as string[])].sort());
@@ -174,6 +186,7 @@ describe('recorrido', () => {
               .map(([id]) => id),
             deliveries: Object.fromEntries([...result.deliveries].map(([id, delivery]) => [id, delivery.outcome])),
           };
+          if (vector.locales) got['texts'] = textsOf(channels);
           if (vector.dispatch) {
             got['dispatched'] = result.dispatched;
             expect(dispatched, where).toEqual(result.dispatched ? [result.notification.id] : []);

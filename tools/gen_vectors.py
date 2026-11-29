@@ -192,6 +192,71 @@ def fill(template: object, payload: dict) -> str:
 
 AUDIENCIAS = ("person", "group")
 TTL_MAX = 2**31 - 1
+LOCALE = re.compile(r"[A-Za-z0-9-]{1,35}")
+
+
+def textos(entry: dict) -> list[tuple[object, bool]]:
+    """Los textos de una entrada, cada uno con si es un título (no puede quedar vacío)."""
+    out: list[tuple[object, bool]] = [(entry["title"], True)]
+    if "body" in entry:
+        out.append((entry["body"], False))
+    for variant in (entry.get("channels") or {}).values():
+        if type(variant) is dict:
+            if "title" in variant:
+                out.append((variant["title"], True))
+            if "body" in variant:
+                out.append((variant["body"], False))
+    return out
+
+
+def texto_valido(text: object, title: bool) -> bool:
+    try:
+        parts = pieces(text)
+    except Fallo:
+        return False
+    return bool(parts) or not title
+
+
+def entrada_valida(entry: dict, policy: dict) -> bool:
+    """Idiomas y canales de una entrada (lo demás lo revisa `is_valid_catalog`)."""
+    channels = entry.get("channels")
+    if "channels" in entry:
+        if type(channels) is not dict:
+            return False
+        cells = policy[entry["category"]]
+        for channel, variant in channels.items():
+            if channel == INBOX or channel not in cells:
+                return False
+            if type(variant) is not dict or not variant or set(variant) - {"title", "body"}:
+                return False
+    todos = textos(entry)
+    traducida = any(type(text) is dict for text, _ in todos)
+    if not traducida:
+        return "default_locale" not in entry and all(texto_valido(t, title) for t, title in todos)
+    default = entry.get("default_locale")
+    if type(default) is not str or not LOCALE.fullmatch(default):
+        return False
+    idiomas = None
+    for text, title in todos:
+        if type(text) is not dict:
+            return False
+        if idiomas is None:
+            idiomas = set(text)
+        if set(text) != idiomas or not all(type(k) is str and LOCALE.fullmatch(k) for k in text):
+            return False
+        if not all(texto_valido(t, title) for t in text.values()):
+            return False
+    return default in (idiomas or set())
+
+
+def elegir_idioma(entry: dict, locales: list[str]) -> str | None:
+    if type(entry["title"]) is not dict:
+        return None
+    return next((x for x in locales if x in entry["title"]), entry["default_locale"])
+
+
+def en_idioma(text: object, locale: str | None) -> str:
+    return text[locale] if type(text) is dict else text  # type: ignore[index]
 
 
 def is_valid_catalog(catalog: object, policy: dict) -> bool:
@@ -200,7 +265,7 @@ def is_valid_catalog(catalog: object, policy: dict) -> bool:
     for type_id, entry in catalog.items():
         if len(type_id) > 128 or not TYPE_ID.fullmatch(type_id) or type(entry) is not dict:
             return False
-        claves = {"category", "title", "body", "audience", "ttl_seconds"}
+        claves = {"category", "title", "body", "audience", "ttl_seconds", "default_locale", "channels"}
         if set(entry) - claves or not {"category", "title"} <= set(entry):
             return False
         if "audience" in entry and entry["audience"] not in AUDIENCIAS:
@@ -211,24 +276,19 @@ def is_valid_catalog(catalog: object, policy: dict) -> bool:
             return False
         if type(entry["category"]) is not str or entry["category"] not in policy:
             return False
-        try:
-            if not pieces(entry["title"]):
-                return False
-            if "body" in entry:
-                pieces(entry["body"])
-        except Fallo:
+        if not entrada_valida(entry, policy):
             return False
     return True
 
 
-def draft_result(catalog: dict, event: dict) -> dict:
+def draft_result(catalog: dict, event: dict, locales: list[str] | None = None) -> dict:
     try:
-        return {"ok": True, "draft": build_draft(catalog, event)}
+        return {"ok": True, "draft": build_draft(catalog, event, locales or [])}
     except Fallo as fallo:
         return {"ok": False, "error": {"reason": fallo.reason, "detail": fallo.detail}}
 
 
-def build_draft(catalog: dict, event: dict) -> dict:
+def build_draft(catalog: dict, event: dict, locales: list[str] | None = None) -> dict:
     type_id = event.get("type")
     if type(type_id) is not str or type_id not in catalog:
         raise Fallo("unknown_type", type_id if type(type_id) is str else None)
@@ -247,20 +307,51 @@ def build_draft(catalog: dict, event: dict) -> dict:
         raise Fallo("invalid_field", extra[0])
 
     payload = event.get("payload", {})
-    title = fill(entry["title"], payload)
+    locale = elegir_idioma(entry, locales or [])
+    title = fill(en_idioma(entry["title"], locale), payload)
     if not title.strip(BLANCOS):
         raise Fallo("empty_title")
+    body = fill(en_idioma(entry["body"], locale), payload) if "body" in entry else None
+    # Los textos de cada canal sólo se revisan: no se guardan.
+    for channel in sorted(entry.get("channels") or {}):
+        variant = entry["channels"][channel]
+        for key in ("title", "body"):
+            if key in variant:
+                fill(en_idioma(variant[key], locale), payload)
     return {
         "recipient_id": event["recipient_id"],
         "type": type_id,
         "category": entry["category"],
         "title": title,
-        "body": fill(entry["body"], payload) if "body" in entry else None,
+        "body": body,
         "action_url": event.get("action_url"),
         "payload": payload,
         "scope": event.get("scope"),
         "dedupe_key": event.get("dedupe_key"),
+        "locale": locale,
     }
+
+
+def render_for_channel(catalog: dict, notification: dict, channel: str) -> dict:
+    own = {"title": notification["title"], "body": notification["body"]}
+    entry = catalog.get(notification["type"])
+    variant = None if entry is None else (entry.get("channels") or {}).get(channel)
+    if variant is None:
+        return own
+    locale = None
+    if type(entry["title"]) is dict:
+        locale = (
+            notification["locale"] if notification["locale"] in entry["title"] else entry["default_locale"]
+        )
+    try:
+        return {
+            key: fill(en_idioma(variant[key], locale), notification["payload"])
+            if key in variant
+            else own[key]
+            for key in ("title", "body")
+        }
+    except Fallo:
+        return own
 
 
 # ---------------------------------------------------------------------------
@@ -863,6 +954,132 @@ def plantilla_render() -> dict:
     return vector("plantilla/render", "plantilla", cases)
 
 
+CATALOGO_IDIOMAS = {
+    "comments.new": {
+        "category": "activity",
+        "title": {"es": "{author} comentó", "en": "{author} commented", "pt-BR": "{author} comentou"},
+        "body": {"es": "«{excerpt}»", "en": "“{excerpt}”", "pt-BR": "“{excerpt}”"},
+        "default_locale": "es",
+        "channels": {
+            "push": {
+                "title": {
+                    "es": "Comentario de {author}",
+                    "en": "Comment from {author}",
+                    "pt-BR": "Comentário",
+                }
+            },
+            "email": {
+                "title": {
+                    "es": "{author} comentó en {document}",
+                    "en": "{author} commented on {document}",
+                    "pt-BR": "{author} comentou em {document}",
+                },
+                "body": {
+                    "es": "Abrí {document} para responder.",
+                    "en": "Open {document} to reply.",
+                    "pt-BR": "Abra {document} para responder.",
+                },
+            },
+        },
+    },
+    "login.new": {
+        "category": "security",
+        "title": "Nuevo inicio de sesión desde {device}",
+        "channels": {"push": {"body": "Si no fuiste vos, cambiá la contraseña."}},
+    },
+}
+
+
+def aviso_idiomas() -> dict:
+    comment = {
+        "type": "comments.new",
+        "recipient_id": "ana",
+        "payload": {"author": "Beto", "excerpt": "Hola", "document": "Presupuesto"},
+    }
+    login = {"type": "login.new", "recipient_id": "ana", "payload": {"device": "Firefox"}}
+    casos = [
+        ("sin idiomas: el de la entrada por defecto", comment, []),
+        ("el primer idioma que la entrada tiene", comment, ["en"]),
+        ("en orden de preferencia", comment, ["fr", "pt-BR", "en"]),
+        ("ninguno de los pedidos: el de la entrada por defecto", comment, ["fr", "de"]),
+        ("se compara exacto: `es-AR` no es `es`", comment, ["es-AR", "en"]),
+        ("se compara exacto: `EN` no es `en`", comment, ["EN"]),
+        ("una entrada sin traducir no tiene idioma", login, ["en"]),
+        (
+            "a un canal le falta una variable: se rechaza al armar",
+            {**comment, "payload": {"author": "Beto", "excerpt": "Hola"}},
+            ["en"],
+        ),
+        (
+            "el título se revisa antes que los canales",
+            {**comment, "payload": {"excerpt": "Hola"}},
+            [],
+        ),
+    ]
+    assert is_valid_catalog(CATALOGO_IDIOMAS, EJEMPLO)
+    cases = [
+        {
+            "note": note,
+            "event": event,
+            "locales": locales,
+            "expect": draft_result(CATALOGO_IDIOMAS, event, locales),
+        }
+        for note, event, locales in casos
+    ]
+    data = vector("aviso/idiomas", "aviso", cases, EJEMPLO)
+    return {**{k: v for k, v in data.items() if k != "cases"}, "catalog": CATALOGO_IDIOMAS, "cases": cases}
+
+
+def aviso_canal() -> dict:
+    payload = {"author": "Beto", "excerpt": "Hola", "document": "Presupuesto"}
+
+    def guardado(type_id: str, locale: str | None, title: str, body: str | None, data: dict) -> dict:
+        return {**aviso(title=title, body=body, payload=data, locale=locale), "type": type_id, "id": "n1"}
+
+    en = guardado("comments.new", "en", "Beto commented", "“Hola”", payload)
+    casos = [
+        ("un canal con título y cuerpo propios, en el idioma del aviso", en, "email"),
+        ("un canal sólo con título: el cuerpo es el de la bandeja", en, "push"),
+        ("un canal sin variante: el texto de la bandeja", en, "sms"),
+        (
+            "un idioma que la entrada ya no tiene: el de la entrada por defecto",
+            guardado("comments.new", "fr", "Beto a commenté", None, payload),
+            "email",
+        ),
+        (
+            "un aviso sin idioma de una entrada que ahora es traducida: el de la entrada por defecto",
+            guardado("comments.new", None, "Beto comentó", None, payload),
+            "push",
+        ),
+        (
+            "sin traducir: sólo el cuerpo propio",
+            guardado("login.new", None, "Nuevo inicio de sesión desde Firefox", None, {"device": "Firefox"}),
+            "push",
+        ),
+        (
+            "si no se puede redactar con el payload guardado, el texto de la bandeja",
+            guardado("comments.new", "en", "Beto commented", None, {"author": "Beto"}),
+            "email",
+        ),
+        (
+            "un tipo que ya no está en el catálogo: el texto de la bandeja",
+            guardado("viejo", None, "Algo", "Cuerpo", {}),
+            "email",
+        ),
+    ]
+    cases = [
+        {
+            "note": note,
+            "notification": n,
+            "channel": channel,
+            "expect": render_for_channel(CATALOGO_IDIOMAS, n, channel),
+        }
+        for note, n, channel in casos
+    ]
+    data = vector("aviso-canal/textos", "aviso-canal", cases, EJEMPLO)
+    return {**{k: v for k, v in data.items() if k != "cases"}, "catalog": CATALOGO_IDIOMAS, "cases": cases}
+
+
 def catalogo_validacion() -> dict:
     ok = {"category": "activity", "title": "Hola"}
     casos = [
@@ -924,6 +1141,89 @@ def catalogo_validacion() -> dict:
         ("vencimiento como texto", {"a": {**ok, "ttl_seconds": "86400"}}, False),
         ("vencimiento booleano", {"a": {**ok, "ttl_seconds": True}}, False),
         ("vencimiento nulo", {"a": {**ok, "ttl_seconds": None}}, False),
+        ("el catálogo con idiomas y canales", CATALOGO_IDIOMAS, True),
+        (
+            "título traducido",
+            {"a": {**ok, "title": {"es": "Hola", "en": "Hi"}, "default_locale": "es"}},
+            True,
+        ),
+        (
+            "título y cuerpo traducidos a los mismos idiomas",
+            {"a": {**ok, "title": {"es": "Hola"}, "body": {"es": ""}, "default_locale": "es"}},
+            True,
+        ),
+        ("traducido sin default_locale", {"a": {**ok, "title": {"es": "Hola"}}}, False),
+        ("default_locale que no está", {"a": {**ok, "title": {"es": "Hola"}, "default_locale": "en"}}, False),
+        ("default_locale sin traducir", {"a": {**ok, "default_locale": "es"}}, False),
+        (
+            "título y cuerpo con idiomas distintos",
+            {"a": {**ok, "title": {"es": "Hola", "en": "Hi"}, "body": {"es": "x"}, "default_locale": "es"}},
+            False,
+        ),
+        (
+            "un texto traducido y otro no",
+            {"a": {**ok, "title": {"es": "Hola"}, "body": "x", "default_locale": "es"}},
+            False,
+        ),
+        ("idioma con espacio", {"a": {**ok, "title": {"es AR": "Hola"}, "default_locale": "es AR"}}, False),
+        ("idioma vacío", {"a": {**ok, "title": {"": "Hola"}, "default_locale": ""}}, False),
+        (
+            "idioma de 36 caracteres",
+            {"a": {**ok, "title": {"a" * 36: "Hola"}, "default_locale": "a" * 36}},
+            False,
+        ),
+        (
+            "idioma con guion bajo",
+            {"a": {**ok, "title": {"es_AR": "Hola"}, "default_locale": "es_AR"}},
+            False,
+        ),
+        ("título traducido vacío", {"a": {**ok, "title": {"es": ""}, "default_locale": "es"}}, False),
+        ("título traducido sin idiomas", {"a": {**ok, "title": {}, "default_locale": "es"}}, False),
+        (
+            "plantilla traducida inválida",
+            {"a": {**ok, "title": {"es": "Hola {"}, "default_locale": "es"}},
+            False,
+        ),
+        ("default_locale no es texto", {"a": {**ok, "title": {"es": "Hola"}, "default_locale": 1}}, False),
+        ("un canal con título propio", {"a": {**ok, "channels": {"email": {"title": "Hola"}}}}, True),
+        ("un canal con cuerpo propio", {"a": {**ok, "channels": {"push": {"body": "Chau"}}}}, True),
+        ("canal que la categoría no tiene", {"a": {**ok, "channels": {"sms": {"title": "Hola"}}}}, False),
+        ("`inapp` no es un canal de entrega", {"a": {**ok, "channels": {"inapp": {"title": "Hola"}}}}, False),
+        ("variante vacía", {"a": {**ok, "channels": {"email": {}}}}, False),
+        ("variante con otra clave", {"a": {**ok, "channels": {"email": {"subject": "Hola"}}}}, False),
+        ("variante que no es un objeto", {"a": {**ok, "channels": {"email": "Hola"}}}, False),
+        ("channels que no es un objeto", {"a": {**ok, "channels": ["email"]}}, False),
+        ("título de canal vacío", {"a": {**ok, "channels": {"email": {"title": ""}}}}, False),
+        ("cuerpo de canal vacío", {"a": {**ok, "channels": {"email": {"body": ""}}}}, True),
+        (
+            "variante traducida en una entrada sin traducir",
+            {"a": {**ok, "channels": {"email": {"title": {"es": "Hola"}}}}},
+            False,
+        ),
+        (
+            "variante con idiomas distintos de la entrada",
+            {
+                "a": {
+                    **ok,
+                    "title": {"es": "Hola", "en": "Hi"},
+                    "default_locale": "es",
+                    "channels": {"email": {"title": {"es": "Hola"}}},
+                }
+            },
+            False,
+        ),
+        (
+            "variante sin traducir en una entrada traducida",
+            {
+                "a": {
+                    **ok,
+                    "title": {"es": "Hola"},
+                    "default_locale": "es",
+                    "channels": {"email": {"title": "Hola"}},
+                }
+            },
+            False,
+        ),
     ]
     cases = []
     for note, catalog, valid in casos:
@@ -1136,6 +1436,7 @@ def aviso(recipient="ana", category="activity", title="Aviso", **extra) -> dict:
         "payload": {},
         "scope": None,
         "dedupe_key": None,
+        "locale": None,
     }
     assert set(extra) <= set(base), extra
     return {**base, **extra}
@@ -1487,6 +1788,15 @@ def bandeja_leer_uno() -> dict:
     g.delete("borrado", "n1")
     assert g.get("ya no está", "n1") is None
     return vector("bandeja/leer-uno", "bandeja", g.steps)
+
+
+def bandeja_idioma() -> dict:
+    g = Guion()
+    g.add("un aviso redactado en un idioma lo guarda", "n1", 1000, locale="pt-BR")
+    g.add("uno sin idioma", "n2", 2000)
+    assert [row["locale"] for row in g.list("se lee con su idioma", limit=10)["items"]] == [None, "pt-BR"]
+    assert g.get("y al leer uno", "n1")["locale"] == "pt-BR"
+    return vector("bandeja/idioma", "bandeja", g.steps)
 
 
 def bandeja_borrar() -> dict:
@@ -2167,6 +2477,7 @@ class Recorrido:
         channels: list[str],
         retry_delays: list[int] | None = None,
         dispatch: bool = False,
+        locales: dict[str, list[str]] | None = None,
     ) -> None:
         assert is_valid_policy(policy) and is_valid_catalog(catalog, policy) and valid_channels(channels)
         assert retry_delays is None or all(type(d) is int and d > 0 for d in retry_delays)
@@ -2174,6 +2485,7 @@ class Recorrido:
         self.store, self.prefs, self.steps = Modelo(), Ajustes(), []
         self.quiet_hours: dict[str, dict] = {}
         self.retry_delays, self.dispatch = retry_delays, dispatch
+        self.locales = locales
         self.log = None if retry_delays is None else Registro()
 
     def quiet(self, note: str, setting: dict, recipient="ana") -> None:
@@ -2260,13 +2572,21 @@ class Recorrido:
         members: object,
         available: list[str] | None,
     ) -> dict:
+        idiomas = self.locales or {}
         try:
-            draft = build_draft(self.catalog, event)
+            draft = build_draft(self.catalog, event, idiomas.get(event.get("recipient_id"), []))
         except Fallo as fallo:
             return {"error": {"reason": fallo.reason, "detail": fallo.detail}}
         group = self.catalog[draft["type"]].get("audience") == "group"
         if not members_ok(members, group):
             return {"error": {"reason": "invalid_field", "detail": "members"}}
+        drafts = []
+        for member in members or []:
+            mine = {**event, "recipient_id": member["recipient_id"]}
+            try:
+                drafts.append(build_draft(self.catalog, mine, idiomas.get(member["recipient_id"], [])))
+            except Fallo as fallo:
+                return {"error": {"reason": fallo.reason, "detail": fallo.detail}}
         ttl = self.catalog[draft["type"]].get("ttl_seconds")
         expires_ms = None if ttl is None else at_ms + ttl * 1000
         added = self.store.add(draft, new_id, at_ms, expires_ms)
@@ -2274,12 +2594,12 @@ class Recorrido:
             return {"error": {"reason": added["error"], "detail": None}}
         if not added["created"]:
             done = {**added, "copies": [], "attempted": [], "deliveries": {}}
+            if self.locales is not None:
+                done["texts"] = {}
             return {**done, "dispatched": False} if self.dispatch else done
         copies = []
-        for member in members or []:
-            copy = self.store.add(
-                {**draft, "recipient_id": member["recipient_id"]}, member["id"], at_ms, expires_ms
-            )
+        for member, mine in zip(members or [], drafts, strict=True):
+            copy = self.store.add(mine, member["id"], at_ms, expires_ms)
             if "error" in copy:
                 return {"error": {"reason": copy["error"], "detail": None}}
             copies.append(copy)
@@ -2342,15 +2662,18 @@ class Recorrido:
         """Los pasos que comparten `notify` y `deliver`: elegir los canales y entregar."""
         targets = self._destinos(aviso, available)
         silent = self._silencio(aviso, minute)
-        deliveries, attempted = {}, []
+        deliveries, attempted, texts = {}, [], {}
         for channel in targets:
             outcome, tried = self._uno(aviso, channel, silent, outcomes)
             deliveries[channel] = outcome
             if tried:
                 attempted.append(channel)
+                texts[channel] = render_for_channel(self.catalog, aviso, channel)
             if self.log is not None:
                 assert at_ms is not None
                 self._anotar(aviso, channel, outcome, tried, at_ms)
+        if self.locales is not None:
+            return {"attempted": attempted, "deliveries": deliveries, "texts": texts}
         return {"attempted": attempted, "deliveries": deliveries}
 
     def retry(
@@ -3025,7 +3348,75 @@ def recorrido_vector(vector_id: str, r: Recorrido) -> dict:
         out["retry_delays_ms"] = r.retry_delays
     if r.dispatch:
         out["dispatch"] = True
+    if r.locales is not None:
+        out["locales"] = r.locales
     return {**out, "steps": r.steps}
+
+
+RECORRIDO_CATALOGO_IDIOMAS = {
+    **RECORRIDO_CATALOGO,
+    "comment.new": {
+        "category": "activity",
+        "title": {"es": "{author} comentó", "en": "{author} commented"},
+        "body": {"es": "{excerpt}", "en": "{excerpt}"},
+        "default_locale": "es",
+        "channels": {
+            "email": {"title": {"es": "Nuevo comentario de {author}", "en": "New comment from {author}"}}
+        },
+    },
+    "report.ready": {
+        "category": "digest",
+        "title": {"es": "Informe listo: {name}", "en": "Report ready: {name}"},
+        "default_locale": "es",
+        "audience": "group",
+    },
+}
+
+
+def recorrido_idiomas() -> dict:
+    r = Recorrido(
+        RECORRIDO_POLITICA,
+        RECORRIDO_CATALOGO_IDIOMAS,
+        ["email", "push", "sms"],
+        locales={"ana": ["en", "es"], "beto": ["fr"], "equipo": ["es"]},
+    )
+    comment = {"type": "comment.new", "recipient_id": "ana", "payload": {"author": "Beto", "excerpt": "Hola"}}
+    got = r.notify("se redacta en el idioma de quien recibe y se guarda", comment, "n1", 1000)
+    assert got["notification"]["title"] == "Beto commented" and got["notification"]["locale"] == "en"
+    r.save("ana pide también email", [("activity", "email", True)])
+    got = r.notify("cada canal recibe su texto; el que no tiene, el de la bandeja", comment, "n2", 2000)
+    assert got["texts"]["email"]["title"] == "New comment from Beto"
+    assert got["texts"]["push"]["title"] == "Beto commented"
+    got = r.notify(
+        "un idioma que el catálogo no tiene: el de la entrada por defecto",
+        {**comment, "recipient_id": "beto"},
+        "n3",
+        3000,
+    )
+    assert got["notification"]["locale"] == "es"
+    got = r.notify(
+        "las copias de un grupo, cada una en el idioma del miembro",
+        {"type": "report.ready", "recipient_id": "equipo", "payload": {"name": "Marzo"}},
+        "n4",
+        4000,
+        members=[{"recipient_id": "ana", "id": "c1"}, {"recipient_id": "carla", "id": "c2"}],
+    )
+    assert [c["notification"]["title"] for c in got["copies"]] == [
+        "Report ready: Marzo",
+        "Informe listo: Marzo",
+    ]
+    assert (
+        r.notify(
+            "sin traducir, sin idioma",
+            {"type": "login.new", "recipient_id": "ana", "payload": {"device": "Firefox"}},
+            "n5",
+            5000,
+        )["notification"]["locale"]
+        is None
+    )
+    got = r.deliver("entregar de nuevo usa el idioma guardado", "n2")
+    assert got["texts"]["email"]["title"] == "New comment from Beto"
+    return recorrido_vector("recorrido/idiomas", r)
 
 
 def canales_configurados() -> dict:
@@ -3223,6 +3614,7 @@ def en_el_cable(row: dict) -> dict:
         "action_url": row["action_url"],
         "payload": row["payload"],
         "scope": row["scope"],
+        "locale": row["locale"],
         "created_at": iso(row["created_at_ms"]),
         "expires_at": None if row["expires_at_ms"] is None else iso(row["expires_at_ms"]),
         "read_at": None if row["read_at_ms"] is None else iso(row["read_at_ms"]),
@@ -3723,6 +4115,8 @@ ALL = [
     plantilla_render,
     catalogo_validacion,
     aviso_armado,
+    aviso_idiomas,
+    aviso_canal,
     bandeja_basico,
     bandeja_duplicados,
     bandeja_paginado,
@@ -3734,6 +4128,7 @@ ALL = [
     bandeja_vencimiento,
     bandeja_borrar,
     bandeja_leer_uno,
+    bandeja_idioma,
     guardadas_basico,
     guardadas_aislamiento,
     guardadas_restablecer,
@@ -3756,6 +4151,7 @@ ALL = [
     recorrido_reintentos_bordes,
     recorrido_sin_esperas,
     recorrido_despacho,
+    recorrido_idiomas,
     canales_configurados,
     silencio_validacion,
     silencio_horario,

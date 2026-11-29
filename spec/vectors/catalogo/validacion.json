@@ -613,6 +613,455 @@
     }
    },
    "valid": false
+  },
+  {
+   "note": "el catálogo con idiomas y canales",
+   "catalog": {
+    "comments.new": {
+     "category": "activity",
+     "title": {
+      "es": "{author} comentó",
+      "en": "{author} commented",
+      "pt-BR": "{author} comentou"
+     },
+     "body": {
+      "es": "«{excerpt}»",
+      "en": "“{excerpt}”",
+      "pt-BR": "“{excerpt}”"
+     },
+     "default_locale": "es",
+     "channels": {
+      "push": {
+       "title": {
+        "es": "Comentario de {author}",
+        "en": "Comment from {author}",
+        "pt-BR": "Comentário"
+       }
+      },
+      "email": {
+       "title": {
+        "es": "{author} comentó en {document}",
+        "en": "{author} commented on {document}",
+        "pt-BR": "{author} comentou em {document}"
+       },
+       "body": {
+        "es": "Abrí {document} para responder.",
+        "en": "Open {document} to reply.",
+        "pt-BR": "Abra {document} para responder."
+       }
+      }
+     }
+    },
+    "login.new": {
+     "category": "security",
+     "title": "Nuevo inicio de sesión desde {device}",
+     "channels": {
+      "push": {
+       "body": "Si no fuiste vos, cambiá la contraseña."
+      }
+     }
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "título traducido",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola",
+      "en": "Hi"
+     },
+     "default_locale": "es"
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "título y cuerpo traducidos a los mismos idiomas",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola"
+     },
+     "body": {
+      "es": ""
+     },
+     "default_locale": "es"
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "traducido sin default_locale",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola"
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "default_locale que no está",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola"
+     },
+     "default_locale": "en"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "default_locale sin traducir",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "default_locale": "es"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "título y cuerpo con idiomas distintos",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola",
+      "en": "Hi"
+     },
+     "body": {
+      "es": "x"
+     },
+     "default_locale": "es"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "un texto traducido y otro no",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola"
+     },
+     "body": "x",
+     "default_locale": "es"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "idioma con espacio",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es AR": "Hola"
+     },
+     "default_locale": "es AR"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "idioma vacío",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "": "Hola"
+     },
+     "default_locale": ""
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "idioma de 36 caracteres",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "Hola"
+     },
+     "default_locale": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "idioma con guion bajo",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es_AR": "Hola"
+     },
+     "default_locale": "es_AR"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "título traducido vacío",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": ""
+     },
+     "default_locale": "es"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "título traducido sin idiomas",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {},
+     "default_locale": "es"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "plantilla traducida inválida",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola {"
+     },
+     "default_locale": "es"
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "default_locale no es texto",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola"
+     },
+     "default_locale": 1
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "un canal con título propio",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "email": {
+       "title": "Hola"
+      }
+     }
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "un canal con cuerpo propio",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "push": {
+       "body": "Chau"
+      }
+     }
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "canal que la categoría no tiene",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "sms": {
+       "title": "Hola"
+      }
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "`inapp` no es un canal de entrega",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "inapp": {
+       "title": "Hola"
+      }
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "variante vacía",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "email": {}
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "variante con otra clave",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "email": {
+       "subject": "Hola"
+      }
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "variante que no es un objeto",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "email": "Hola"
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "channels que no es un objeto",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": [
+      "email"
+     ]
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "título de canal vacío",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "email": {
+       "title": ""
+      }
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "cuerpo de canal vacío",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "email": {
+       "body": ""
+      }
+     }
+    }
+   },
+   "valid": true
+  },
+  {
+   "note": "variante traducida en una entrada sin traducir",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": "Hola",
+     "channels": {
+      "email": {
+       "title": {
+        "es": "Hola"
+       }
+      }
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "variante con idiomas distintos de la entrada",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola",
+      "en": "Hi"
+     },
+     "default_locale": "es",
+     "channels": {
+      "email": {
+       "title": {
+        "es": "Hola"
+       }
+      }
+     }
+    }
+   },
+   "valid": false
+  },
+  {
+   "note": "variante sin traducir en una entrada traducida",
+   "catalog": {
+    "a": {
+     "category": "activity",
+     "title": {
+      "es": "Hola"
+     },
+     "default_locale": "es",
+     "channels": {
+      "email": {
+       "title": "Hola"
+      }
+     }
+    }
+   },
+   "valid": false
   }
  ]
 }

@@ -7,6 +7,9 @@
 - La bandeja: guardar sin duplicar, paginar por cursor, contar los no leídos y marcarlos como
   leídos, especificada como secuencias que cualquier base tiene que reproducir.
 - Las preferencias guardadas, especificadas de la misma forma.
+- Avisos en varios idiomas: cada tipo puede tener sus textos traducidos, y el aviso se redacta y
+  se guarda en el idioma de quien lo recibe.
+- Texto por canal: un tipo le da a un canal su propio título o cuerpo, redactado al entregar.
 - Registro y reintento de entregas: qué pasó con cada entrega queda anotado, y lo que falló se
   reintenta con las esperas que da quien integra, repartido entre procesos sin repetir.
 - Entrega diferida: el aviso se guarda y se le pasa a una función de despacho, para entregarlo
@@ -49,8 +52,7 @@
    Events sobre el mismo contrato.
 4. **Un servicio listo para desplegar.** El contrato HTTP en un proceso propio, con su base, para
    quien no quiera embeber la librería.
-5. **Avisos en varios idiomas.** El payload ya se guarda entero para poder redactar de nuevo.
-6. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no
+5. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no
    molestar, a partir de lo que el registro de entregas anotó como `silenced`.
 
 ## Fuera de alcance

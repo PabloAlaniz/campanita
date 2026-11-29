@@ -15,7 +15,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "n1",
    "at_ms": 1000,
@@ -33,6 +34,7 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
      "expires_at_ms": 2000,
      "read_at_ms": null
@@ -51,7 +53,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "b1",
    "at_ms": 1000,
@@ -68,6 +71,7 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
      "expires_at_ms": null,
      "read_at_ms": null
@@ -90,6 +94,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "expires_at_ms": 2000,
     "read_at_ms": null
@@ -111,6 +116,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "expires_at_ms": 2000,
     "read_at_ms": null
@@ -154,6 +160,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "expires_at_ms": 2000,
     "read_at_ms": 1500

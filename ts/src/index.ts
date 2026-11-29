@@ -5,7 +5,7 @@
  * usuario. No conoce la base, el canal ni la superficie que muestra la
  * bandeja: eso son puertos.
  */
-export { buildNotification, parseCatalog } from './core/catalog.js';
+export { buildNotification, parseCatalog, renderForChannel } from './core/catalog.js';
 export { effectiveMatrix, resolveChannels, validatePatch } from './core/channels.js';
 export { parsePolicy } from './core/policy.js';
 export { InvalidQuietHoursError, isQuiet, localMinute, parseQuietHours } from './core/quiet.js';
@@ -33,6 +33,7 @@ export type {
   Policy,
   RejectionReason,
   TemplateReason,
+  Text,
   TypeSpec,
   Audience,
 } from './core/types.js';

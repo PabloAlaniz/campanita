@@ -36,7 +36,8 @@
         "silencio",
         "silencio-guardado",
         "http",
-        "registro"
+        "registro",
+        "aviso-canal"
       ]
     },
     "policy": {
@@ -80,6 +81,16 @@
     "dispatch": {
       "const": true,
       "description": "La instalación tiene función de despacho."
+    },
+    "locales": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": "La función de idiomas del recorrido: de cada recipient_id a su lista de idiomas."
     }
   },
   "allOf": [
@@ -596,7 +607,8 @@
                             "action_url",
                             "payload",
                             "scope",
-                            "dedupe_key"
+                            "dedupe_key",
+                            "locale"
                           ],
                           "properties": {
                             "recipient_id": {
@@ -633,6 +645,12 @@
                               ]
                             },
                             "dedupe_key": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "locale": {
                               "type": [
                                 "string",
                                 "null"
@@ -681,6 +699,12 @@
                       }
                     }
                   ]
+                },
+                "locales": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               }
             }
@@ -1320,6 +1344,28 @@
                               },
                               "dispatched": {
                                 "type": "boolean"
+                              },
+                              "texts": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "title",
+                                    "body"
+                                  ],
+                                  "properties": {
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "body": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  }
+                                }
                               }
                             }
                           }
@@ -1414,6 +1460,28 @@
                                 "skipped",
                                 "silenced"
                               ]
+                            }
+                          },
+                          "texts": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "title",
+                                "body"
+                              ],
+                              "properties": {
+                                "title": {
+                                  "type": "string"
+                                },
+                                "body": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              }
                             }
                           }
                         }
@@ -2368,6 +2436,67 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "aviso-canal"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "policy",
+          "catalog",
+          "cases"
+        ],
+        "properties": {
+          "cases": {
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "note",
+                "notification",
+                "channel",
+                "expect"
+              ],
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "notification": {
+                  "type": "object"
+                },
+                "channel": {
+                  "type": "string"
+                },
+                "expect": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "title",
+                    "body"
+                  ],
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "definitions": {
@@ -2480,6 +2609,12 @@
           ]
         },
         "dedupe_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
           "type": [
             "string",
             "null"

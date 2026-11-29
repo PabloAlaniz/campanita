@@ -155,14 +155,24 @@ export class EventRejectedError extends Error {
  */
 export type Audience = 'person' | 'group';
 
+/** Un texto del catálogo: una plantilla, o un objeto de idioma a plantilla. */
+export type Text = string | Readonly<Record<string, string>>;
+
 /** Un tipo de aviso: a qué categoría pertenece, a quién le habla y cómo se redacta. */
 export interface TypeSpec {
   readonly category: string;
-  readonly title: string;
-  readonly body: string | null;
+  readonly title: Text;
+  readonly body: Text | null;
   readonly audience: Audience;
   /** Cuántos segundos vive un aviso de este tipo en la bandeja. `null`: no vence. */
   readonly ttlSeconds: number | null;
+  /**
+   * El idioma que vale cuando quien recibe no habla ninguno de los del tipo.
+   * Sólo lo tienen los tipos traducidos.
+   */
+  readonly defaultLocale: string | null;
+  /** El texto propio de cada canal: canal → `title`/`body` → texto. */
+  readonly channels: Readonly<Record<string, Readonly<Record<string, Text>>>> | null;
 }
 
 /**
@@ -188,4 +198,6 @@ export interface Draft {
   readonly payload: Readonly<Record<string, unknown>>;
   readonly scope: string | null;
   readonly dedupeKey: string | null;
+  /** El idioma en que se redactó, o `null` (o ausente) si el tipo no es traducido. */
+  readonly locale?: string | null;
 }

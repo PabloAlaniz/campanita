@@ -38,6 +38,7 @@ def notification_to_wire(item: Notification) -> dict[str, Any]:
         "payload": dict(item.payload),
         "scope": item.scope,
         "dedupe_key": item.dedupe_key,
+        "locale": item.locale,
         "created_at_ms": to_ms(item.created_at),
         "expires_at_ms": None if item.expires_at is None else to_ms(item.expires_at),
         "read_at_ms": None if item.read_at is None else to_ms(item.read_at),

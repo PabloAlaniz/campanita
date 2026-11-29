@@ -1,0 +1,380 @@
+{
+ "spec": "0",
+ "id": "aviso/idiomas",
+ "kind": "aviso",
+ "policy": {
+  "security": {
+   "email": {
+    "default": true,
+    "locked": true
+   },
+   "push": {
+    "default": true,
+    "locked": true
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "invitations": {
+   "email": {
+    "default": true
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "activity": {
+   "email": {
+    "default": false
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "digest": {
+   "email": {
+    "default": true
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  }
+ },
+ "catalog": {
+  "comments.new": {
+   "category": "activity",
+   "title": {
+    "es": "{author} comentó",
+    "en": "{author} commented",
+    "pt-BR": "{author} comentou"
+   },
+   "body": {
+    "es": "«{excerpt}»",
+    "en": "“{excerpt}”",
+    "pt-BR": "“{excerpt}”"
+   },
+   "default_locale": "es",
+   "channels": {
+    "push": {
+     "title": {
+      "es": "Comentario de {author}",
+      "en": "Comment from {author}",
+      "pt-BR": "Comentário"
+     }
+    },
+    "email": {
+     "title": {
+      "es": "{author} comentó en {document}",
+      "en": "{author} commented on {document}",
+      "pt-BR": "{author} comentou em {document}"
+     },
+     "body": {
+      "es": "Abrí {document} para responder.",
+      "en": "Open {document} to reply.",
+      "pt-BR": "Abra {document} para responder."
+     }
+    }
+   }
+  },
+  "login.new": {
+   "category": "security",
+   "title": "Nuevo inicio de sesión desde {device}",
+   "channels": {
+    "push": {
+     "body": "Si no fuiste vos, cambiá la contraseña."
+    }
+   }
+  }
+ },
+ "cases": [
+  {
+   "note": "sin idiomas: el de la entrada por defecto",
+   "event": {
+    "type": "comments.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    }
+   },
+   "locales": [],
+   "expect": {
+    "ok": true,
+    "draft": {
+     "recipient_id": "ana",
+     "type": "comments.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "«Hola»",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola",
+      "document": "Presupuesto"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "es"
+    }
+   }
+  },
+  {
+   "note": "el primer idioma que la entrada tiene",
+   "event": {
+    "type": "comments.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    }
+   },
+   "locales": [
+    "en"
+   ],
+   "expect": {
+    "ok": true,
+    "draft": {
+     "recipient_id": "ana",
+     "type": "comments.new",
+     "category": "activity",
+     "title": "Beto commented",
+     "body": "“Hola”",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola",
+      "document": "Presupuesto"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "en"
+    }
+   }
+  },
+  {
+   "note": "en orden de preferencia",
+   "event": {
+    "type": "comments.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    }
+   },
+   "locales": [
+    "fr",
+    "pt-BR",
+    "en"
+   ],
+   "expect": {
+    "ok": true,
+    "draft": {
+     "recipient_id": "ana",
+     "type": "comments.new",
+     "category": "activity",
+     "title": "Beto comentou",
+     "body": "“Hola”",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola",
+      "document": "Presupuesto"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "pt-BR"
+    }
+   }
+  },
+  {
+   "note": "ninguno de los pedidos: el de la entrada por defecto",
+   "event": {
+    "type": "comments.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    }
+   },
+   "locales": [
+    "fr",
+    "de"
+   ],
+   "expect": {
+    "ok": true,
+    "draft": {
+     "recipient_id": "ana",
+     "type": "comments.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "«Hola»",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola",
+      "document": "Presupuesto"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "es"
+    }
+   }
+  },
+  {
+   "note": "se compara exacto: `es-AR` no es `es`",
+   "event": {
+    "type": "comments.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    }
+   },
+   "locales": [
+    "es-AR",
+    "en"
+   ],
+   "expect": {
+    "ok": true,
+    "draft": {
+     "recipient_id": "ana",
+     "type": "comments.new",
+     "category": "activity",
+     "title": "Beto commented",
+     "body": "“Hola”",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola",
+      "document": "Presupuesto"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "en"
+    }
+   }
+  },
+  {
+   "note": "se compara exacto: `EN` no es `en`",
+   "event": {
+    "type": "comments.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    }
+   },
+   "locales": [
+    "EN"
+   ],
+   "expect": {
+    "ok": true,
+    "draft": {
+     "recipient_id": "ana",
+     "type": "comments.new",
+     "category": "activity",
+     "title": "Beto comentó",
+     "body": "«Hola»",
+     "action_url": null,
+     "payload": {
+      "author": "Beto",
+      "excerpt": "Hola",
+      "document": "Presupuesto"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "es"
+    }
+   }
+  },
+  {
+   "note": "una entrada sin traducir no tiene idioma",
+   "event": {
+    "type": "login.new",
+    "recipient_id": "ana",
+    "payload": {
+     "device": "Firefox"
+    }
+   },
+   "locales": [
+    "en"
+   ],
+   "expect": {
+    "ok": true,
+    "draft": {
+     "recipient_id": "ana",
+     "type": "login.new",
+     "category": "security",
+     "title": "Nuevo inicio de sesión desde Firefox",
+     "body": null,
+     "action_url": null,
+     "payload": {
+      "device": "Firefox"
+     },
+     "scope": null,
+     "dedupe_key": null,
+     "locale": null
+    }
+   }
+  },
+  {
+   "note": "a un canal le falta una variable: se rechaza al armar",
+   "event": {
+    "type": "comments.new",
+    "recipient_id": "ana",
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola"
+    }
+   },
+   "locales": [
+    "en"
+   ],
+   "expect": {
+    "ok": false,
+    "error": {
+     "reason": "missing_variable",
+     "detail": "document"
+    }
+   }
+  },
+  {
+   "note": "el título se revisa antes que los canales",
+   "event": {
+    "type": "comments.new",
+    "recipient_id": "ana",
+    "payload": {
+     "excerpt": "Hola"
+    }
+   },
+   "locales": [],
+   "expect": {
+    "ok": false,
+    "error": {
+     "reason": "missing_variable",
+     "detail": "author"
+    }
+   }
+  }
+ ]
+}

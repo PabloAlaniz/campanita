@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
-from ._catalog import Catalog, build_notification
+from ._catalog import Catalog, Draft, build_notification, render_for_channel
 from ._channels import resolve_channels
 from ._inbox import AddResult, Notification, check_limit
 from ._policy import Policy
@@ -82,6 +82,7 @@ class Notifier:
         delivery_log: DeliveryLogStore | None = None,
         retry_delays_ms: Sequence[int] = (),
         dispatch: Callable[[Notification], Awaitable[object] | object] | None = None,
+        locales: Callable[[str, str | None], Sequence[str] | Awaitable[Sequence[str]]] | None = None,
     ) -> None:
         self._policy = policy
         self._catalog = catalog
@@ -108,6 +109,9 @@ class Notifier:
         self._delays = delays
         #: Con despacho, `notify` guarda y le pasa el aviso: la entrega es de quien integra.
         self._dispatch = dispatch
+        #: Los idiomas de cada destinatario, en orden. Sin función, ninguno: vale
+        #: el idioma por defecto de cada tipo.
+        self._locales = locales
 
     async def notify(
         self,
@@ -127,8 +131,20 @@ class Notifier:
         no se guardó nada) y `StoreError` si el almacén rechaza el aviso o una
         copia. Una entrega que falla nunca lanza: queda anotada en `deliveries`.
         """
-        draft = build_notification(self._catalog, event)
+        draft = build_notification(self._catalog, event, await self._locales_of(event))
         copies_to = _check_members(members, group=self._catalog[draft.type].audience == "group")
+        # Cada copia se arma en el idioma de su miembro, antes de guardar nada.
+        drafts: list[tuple[Draft, str]] = [
+            (
+                build_notification(
+                    self._catalog,
+                    {**event, "recipient_id": recipient_id},
+                    await self._locales_for(recipient_id, draft.scope),
+                ),
+                copy_id,
+            )
+            for recipient_id, copy_id in copies_to
+        ]
         at = self._clock() if created_at is None else created_at
         ttl = self._catalog[draft.type].ttl_seconds
         expires = None if ttl is None else at + timedelta(seconds=ttl)
@@ -140,10 +156,8 @@ class Notifier:
             # Reintentar una entrega fallida es decisión de quien llama (`deliver`).
             return NotifyResult(added.notification, created=False, copies=(), deliveries={})
         copies = [
-            await self._store.add(
-                replace(draft, recipient_id=recipient_id), id=copy_id, created_at=at, expires_at=expires
-            )
-            for recipient_id, copy_id in copies_to
+            await self._store.add(copy, id=copy_id, created_at=at, expires_at=expires)
+            for copy, copy_id in drafts
         ]
 
         if self._dispatch is not None:
@@ -213,7 +227,22 @@ class Notifier:
         """Entrega por un canal que corresponde. Devuelve el resultado y si se llamó al canal."""
         if silent and not self._policy[notification.category][channel_id].urgent:
             return DeliveryResult("silenced"), False
+        title, body = render_for_channel(self._catalog, notification, channel_id)
+        if (title, body) != (notification.title, notification.body):
+            notification = replace(notification, title=title, body=body)
         return await _deliver(self._channels[channel_id], notification), True
+
+    async def _locales_of(self, event: Mapping[str, object]) -> Sequence[str]:
+        recipient_id, scope = event.get("recipient_id"), event.get("scope")
+        if not isinstance(recipient_id, str):
+            return ()  # `build_notification` lo rechaza
+        return await self._locales_for(recipient_id, scope if isinstance(scope, str) else None)
+
+    async def _locales_for(self, recipient_id: str, scope: str | None) -> Sequence[str]:
+        if self._locales is None:
+            return ()
+        value = self._locales(recipient_id, scope)
+        return tuple(await value if inspect.isawaitable(value) else value)
 
     async def _deliver(self, notification: Notification, moment: datetime) -> dict[str, DeliveryResult]:
         """Los pasos 6 a 9 del recorrido. `moment` es el instante para no molestar."""

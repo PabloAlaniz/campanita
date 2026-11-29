@@ -107,6 +107,7 @@
      },
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 10000,
      "expires_at_ms": null,
      "read_at_ms": null
@@ -277,6 +278,7 @@
      },
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 20000,
      "expires_at_ms": null,
      "read_at_ms": null
@@ -404,6 +406,7 @@
      },
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 30000,
      "expires_at_ms": null,
      "read_at_ms": null
@@ -507,6 +510,7 @@
      },
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 40000,
      "expires_at_ms": null,
      "read_at_ms": null
@@ -606,6 +610,7 @@
      },
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 50000,
      "expires_at_ms": null,
      "read_at_ms": null

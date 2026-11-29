@@ -43,6 +43,8 @@ class Notification:
     read_at: datetime | None = None
     #: Cuándo vence. `None`: no vence. Lo vencido no se lista ni se cuenta.
     expires_at: datetime | None = None
+    #: El idioma en que se redactó, o `None` si el tipo no es traducido.
+    locale: str | None = None
 
     def expired(self, now: datetime | None) -> bool:
         """¿Está vencido en `now`? Sin `now`, nunca."""
@@ -63,6 +65,7 @@ class Notification:
             payload=draft.payload,
             scope=draft.scope,
             dedupe_key=draft.dedupe_key,
+            locale=draft.locale,
             created_at=from_ms(to_ms(created_at)),
             expires_at=None if expires_at is None else from_ms(to_ms(expires_at)),
         )

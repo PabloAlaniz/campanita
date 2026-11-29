@@ -78,6 +78,8 @@ it('el catálogo es inmutable y no hereda propiedades', () => {
     body: '{excerpt}',
     audience: 'person',
     ttlSeconds: null,
+    defaultLocale: null,
+    channels: null,
   });
   expect(catalog['constructor']).toBeUndefined();
 });
@@ -88,7 +90,7 @@ it('el error de catálogo dice dónde', () => {
     new InvalidCatalogError('comments.new: `category` tiene que ser una categoría de la política'),
   );
   expect(() => parseCatalog({ 'comments.new': { category: 'activity', title: 'Hola}' } }, policy)).toThrow(
-    new InvalidCatalogError('comments.new: llave de cierre suelta en la posición 4'),
+    new InvalidCatalogError('comments.new: `title`: llave de cierre suelta en la posición 4'),
   );
 });
 
@@ -107,6 +109,7 @@ it('cambiar el evento después no cambia el aviso', () => {
     payload: { author: 'Ana', excerpt: 'Hola' },
     scope: null,
     dedupeKey: null,
+    locale: null,
   });
 });
 

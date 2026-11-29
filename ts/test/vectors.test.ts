@@ -13,6 +13,7 @@ import {
   parseQuietHours,
   quietHoursToWire,
   buildNotification,
+  renderForChannel,
   effectiveMatrix,
   EventRejectedError,
   InvalidCatalogError,
@@ -43,6 +44,7 @@ interface Vector {
     | 'plantilla'
     | 'catalogo'
     | 'aviso'
+    | 'aviso-canal'
     | 'bandeja'
     | 'preferencias-guardadas'
     | 'recorrido'
@@ -89,6 +91,7 @@ it('todos los tipos de vector tienen quien los corra', () => {
   const kinds = new Set(vectors.map((vector) => vector.kind));
   expect([...kinds].sort()).toEqual([
     'aviso',
+    'aviso-canal',
     'bandeja',
     'canales',
     'catalogo',
@@ -236,7 +239,8 @@ for (const vector of vectors) {
           case 'aviso': {
             const catalog = parseCatalog(vector.catalog, parsePolicy(vector.policy));
             const run = (): unknown => {
-              const draft = buildNotification(catalog, test['event'] as Record<string, unknown>);
+              const locales = (test['locales'] ?? []) as string[];
+              const draft = buildNotification(catalog, test['event'] as Record<string, unknown>, locales);
               // Los vectores usan los nombres que viajan; el paquete, los de TypeScript.
               return {
                 recipient_id: draft.recipientId,
@@ -248,6 +252,7 @@ for (const vector of vectors) {
                 payload: draft.payload,
                 scope: draft.scope,
                 dedupe_key: draft.dedupeKey,
+                locale: draft.locale ?? null,
               };
             };
             const expected = test['expect'] as
@@ -261,6 +266,24 @@ for (const vector of vectors) {
             expect(thrown).toBeInstanceOf(EventRejectedError);
             const rejected = thrown as EventRejectedError;
             expect({ reason: rejected.reason, detail: rejected.detail }).toEqual(expected.error);
+            return;
+          }
+
+          case 'aviso-canal': {
+            const catalog = parseCatalog(vector.catalog, parsePolicy(vector.policy));
+            const n = test['notification'] as Record<string, unknown>;
+            const got = renderForChannel(
+              catalog,
+              {
+                type: n['type'] as string,
+                title: n['title'] as string,
+                body: n['body'] as string | null,
+                payload: n['payload'] as Record<string, unknown>,
+                locale: n['locale'] as string | null,
+              },
+              test['channel'] as string,
+            );
+            expect(got).toEqual(test['expect']);
             return;
           }
 

@@ -111,6 +111,7 @@
      },
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
      "expires_at_ms": 2000,
      "read_at_ms": null
@@ -190,6 +191,7 @@
      },
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 7000,
      "expires_at_ms": 8000,
      "read_at_ms": null

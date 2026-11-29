@@ -39,6 +39,7 @@ export class MemoryStore implements NotificationStore {
       createdAt: new Date(toMs(options.createdAt)),
       readAt: null,
       expiresAt: options.expiresAt == null ? null : new Date(toMs(options.expiresAt)),
+      locale: draft.locale ?? null,
     };
     this.#byId.set(stored.id, stored);
     if (draft.dedupeKey !== null) {

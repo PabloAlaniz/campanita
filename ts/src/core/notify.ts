@@ -8,11 +8,11 @@ import type {
   PreferenceStore,
   QuietHoursStore,
 } from '../ports.js';
-import { buildNotification } from './catalog.js';
+import { buildNotification, renderForChannel } from './catalog.js';
 import { resolveChannels } from './channels.js';
 import { checkLimit, isExpired, type AddResult, type Notification } from './inbox.js';
 import { isQuiet, localMinute } from './quiet.js';
-import { EventRejectedError, INBOX, type Catalog, type Policy } from './types.js';
+import { EventRejectedError, INBOX, type Catalog, type Draft, type Policy } from './types.js';
 
 const ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const OUTCOMES = new Set(['sent', 'expired', 'failed', 'skipped']);
@@ -96,6 +96,11 @@ export interface NotifierOptions {
    * entregarlo: la entrega la hace después quien integra, con `deliver`.
    */
   readonly dispatch?: (notification: Notification) => unknown;
+  /**
+   * Los idiomas de cada destinatario, en orden de preferencia. Sin función,
+   * ninguno: vale el idioma por defecto de cada tipo.
+   */
+  readonly locales?: (recipientId: string, scope: string | null) => readonly string[] | Promise<readonly string[]>;
 }
 
 /**
@@ -134,8 +139,19 @@ export class Notifier {
     options: { id?: string; createdAt?: Date; members?: readonly Member[] } = {},
   ): Promise<NotifyResult> {
     const { catalog, store } = this.#options;
-    const draft = buildNotification(catalog, event);
+    const draft = buildNotification(catalog, event, await this.#localesOf(event));
     const members = checkMembers(options.members, catalog[draft.type]!.audience === 'group');
+    // Cada copia se arma en el idioma de su miembro, antes de guardar nada.
+    const drafts: Draft[] = [];
+    for (const member of members) {
+      drafts.push(
+        buildNotification(
+          catalog,
+          { ...event, recipient_id: member.recipient_id },
+          await this.#localesFor(member.recipient_id, draft.scope),
+        ),
+      );
+    }
     const createdAt = options.createdAt ?? (this.#options.clock ?? (() => new Date()))();
     const ttl = catalog[draft.type]!.ttlSeconds;
     const expiresAt = ttl === null ? null : new Date(createdAt.getTime() + ttl * 1000);
@@ -152,8 +168,8 @@ export class Notifier {
     // Las copias van a la bandeja de cada miembro y no se entregan: el aviso
     // sale una sola vez, por los canales del grupo.
     const copies: AddResult[] = [];
-    for (const member of members) {
-      copies.push(await store.add({ ...draft, recipientId: member.recipient_id }, { id: member.id, createdAt, expiresAt }));
+    for (const [index, member] of members.entries()) {
+      copies.push(await store.add(drafts[index]!, { id: member.id, createdAt, expiresAt }));
     }
 
     if (this.#options.dispatch !== undefined) {
@@ -230,7 +246,23 @@ export class Notifier {
     if (silent && !this.#options.policy[notification.category]![channelId]!.urgent) {
       return [{ outcome: 'silenced' }, false];
     }
-    return [await deliver(this.#channels.get(channelId)!, notification), true];
+    const text = renderForChannel(this.#options.catalog, notification, channelId);
+    const sent =
+      text.title === notification.title && text.body === notification.body ? notification : { ...notification, ...text };
+    return [await deliver(this.#channels.get(channelId)!, sent), true];
+  }
+
+  async #localesOf(event: Readonly<Record<string, unknown>>): Promise<readonly string[]> {
+    const recipientId = event['recipient_id'];
+    const scope = event['scope'];
+    // Un destinatario que no es texto lo rechaza `buildNotification`.
+    if (typeof recipientId !== 'string') return [];
+    return this.#localesFor(recipientId, typeof scope === 'string' ? scope : null);
+  }
+
+  async #localesFor(recipientId: string, scope: string | null): Promise<readonly string[]> {
+    const locales = this.#options.locales;
+    return locales === undefined ? [] : [...(await locales(recipientId, scope))];
   }
 
   /** Los pasos 6 a 9 del recorrido. `moment` es el instante para el horario de no molestar. */

@@ -1,0 +1,297 @@
+{
+ "spec": "0",
+ "id": "aviso-canal/textos",
+ "kind": "aviso-canal",
+ "policy": {
+  "security": {
+   "email": {
+    "default": true,
+    "locked": true
+   },
+   "push": {
+    "default": true,
+    "locked": true
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "invitations": {
+   "email": {
+    "default": true
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "activity": {
+   "email": {
+    "default": false
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "digest": {
+   "email": {
+    "default": true
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  }
+ },
+ "catalog": {
+  "comments.new": {
+   "category": "activity",
+   "title": {
+    "es": "{author} comentó",
+    "en": "{author} commented",
+    "pt-BR": "{author} comentou"
+   },
+   "body": {
+    "es": "«{excerpt}»",
+    "en": "“{excerpt}”",
+    "pt-BR": "“{excerpt}”"
+   },
+   "default_locale": "es",
+   "channels": {
+    "push": {
+     "title": {
+      "es": "Comentario de {author}",
+      "en": "Comment from {author}",
+      "pt-BR": "Comentário"
+     }
+    },
+    "email": {
+     "title": {
+      "es": "{author} comentó en {document}",
+      "en": "{author} commented on {document}",
+      "pt-BR": "{author} comentou em {document}"
+     },
+     "body": {
+      "es": "Abrí {document} para responder.",
+      "en": "Open {document} to reply.",
+      "pt-BR": "Abra {document} para responder."
+     }
+    }
+   }
+  },
+  "login.new": {
+   "category": "security",
+   "title": "Nuevo inicio de sesión desde {device}",
+   "channels": {
+    "push": {
+     "body": "Si no fuiste vos, cambiá la contraseña."
+    }
+   }
+  }
+ },
+ "cases": [
+  {
+   "note": "un canal con título y cuerpo propios, en el idioma del aviso",
+   "notification": {
+    "recipient_id": "ana",
+    "type": "comments.new",
+    "category": "activity",
+    "title": "Beto commented",
+    "body": "“Hola”",
+    "action_url": null,
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    },
+    "scope": null,
+    "dedupe_key": null,
+    "locale": "en",
+    "id": "n1"
+   },
+   "channel": "email",
+   "expect": {
+    "title": "Beto commented on Presupuesto",
+    "body": "Open Presupuesto to reply."
+   }
+  },
+  {
+   "note": "un canal sólo con título: el cuerpo es el de la bandeja",
+   "notification": {
+    "recipient_id": "ana",
+    "type": "comments.new",
+    "category": "activity",
+    "title": "Beto commented",
+    "body": "“Hola”",
+    "action_url": null,
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    },
+    "scope": null,
+    "dedupe_key": null,
+    "locale": "en",
+    "id": "n1"
+   },
+   "channel": "push",
+   "expect": {
+    "title": "Comment from Beto",
+    "body": "“Hola”"
+   }
+  },
+  {
+   "note": "un canal sin variante: el texto de la bandeja",
+   "notification": {
+    "recipient_id": "ana",
+    "type": "comments.new",
+    "category": "activity",
+    "title": "Beto commented",
+    "body": "“Hola”",
+    "action_url": null,
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    },
+    "scope": null,
+    "dedupe_key": null,
+    "locale": "en",
+    "id": "n1"
+   },
+   "channel": "sms",
+   "expect": {
+    "title": "Beto commented",
+    "body": "“Hola”"
+   }
+  },
+  {
+   "note": "un idioma que la entrada ya no tiene: el de la entrada por defecto",
+   "notification": {
+    "recipient_id": "ana",
+    "type": "comments.new",
+    "category": "activity",
+    "title": "Beto a commenté",
+    "body": null,
+    "action_url": null,
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    },
+    "scope": null,
+    "dedupe_key": null,
+    "locale": "fr",
+    "id": "n1"
+   },
+   "channel": "email",
+   "expect": {
+    "title": "Beto comentó en Presupuesto",
+    "body": "Abrí Presupuesto para responder."
+   }
+  },
+  {
+   "note": "un aviso sin idioma de una entrada que ahora es traducida: el de la entrada por defecto",
+   "notification": {
+    "recipient_id": "ana",
+    "type": "comments.new",
+    "category": "activity",
+    "title": "Beto comentó",
+    "body": null,
+    "action_url": null,
+    "payload": {
+     "author": "Beto",
+     "excerpt": "Hola",
+     "document": "Presupuesto"
+    },
+    "scope": null,
+    "dedupe_key": null,
+    "locale": null,
+    "id": "n1"
+   },
+   "channel": "push",
+   "expect": {
+    "title": "Comentario de Beto",
+    "body": null
+   }
+  },
+  {
+   "note": "sin traducir: sólo el cuerpo propio",
+   "notification": {
+    "recipient_id": "ana",
+    "type": "login.new",
+    "category": "activity",
+    "title": "Nuevo inicio de sesión desde Firefox",
+    "body": null,
+    "action_url": null,
+    "payload": {
+     "device": "Firefox"
+    },
+    "scope": null,
+    "dedupe_key": null,
+    "locale": null,
+    "id": "n1"
+   },
+   "channel": "push",
+   "expect": {
+    "title": "Nuevo inicio de sesión desde Firefox",
+    "body": "Si no fuiste vos, cambiá la contraseña."
+   }
+  },
+  {
+   "note": "si no se puede redactar con el payload guardado, el texto de la bandeja",
+   "notification": {
+    "recipient_id": "ana",
+    "type": "comments.new",
+    "category": "activity",
+    "title": "Beto commented",
+    "body": null,
+    "action_url": null,
+    "payload": {
+     "author": "Beto"
+    },
+    "scope": null,
+    "dedupe_key": null,
+    "locale": "en",
+    "id": "n1"
+   },
+   "channel": "email",
+   "expect": {
+    "title": "Beto commented",
+    "body": null
+   }
+  },
+  {
+   "note": "un tipo que ya no está en el catálogo: el texto de la bandeja",
+   "notification": {
+    "recipient_id": "ana",
+    "type": "viejo",
+    "category": "activity",
+    "title": "Algo",
+    "body": "Cuerpo",
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "locale": null,
+    "id": "n1"
+   },
+   "channel": "email",
+   "expect": {
+    "title": "Algo",
+    "body": "Cuerpo"
+   }
+  }
+ ]
+}

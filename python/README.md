@@ -79,6 +79,56 @@ build_notification(catalog, {"type": "comments.new", "recipient_id": "user-7", "
 Las plantillas sólo reemplazan `{variables}` por texto o enteros. No hay formatos ni expresiones:
 lo que hacen es igual en todos los lenguajes.
 
+### Idiomas
+
+Un texto del catálogo puede ser un objeto de idioma a plantilla. Un tipo traducido declara su
+`default_locale`, el que vale cuando la persona no habla ninguno de los suyos: campanita no elige
+uno.
+
+```python
+catalog = parse_catalog(
+    {
+        "comments.new": {
+            "category": "activity",
+            "title": {"es": "{author} comentó", "en": "{author} commented"},
+            "default_locale": "es",
+        },
+    },
+    policy,
+)
+```
+
+El idioma se elige al armar el aviso, con la lista de idiomas de quien lo recibe, y el aviso se
+guarda ya redactado y con su `locale`. Los idiomas se comparan exactos: `es-AR` no es `es`, y no
+hay recortes de región ni reglas de plural. Si querés que `es-AR` caiga en `es`, ponelos los dos
+en la lista que devuelve tu función.
+
+```python
+notifier = Notifier(..., locales=idiomas_de)  # tu función: (recipient_id, scope) -> ["en", "es"]
+build_notification(catalog, evento, ["fr", "en"]).locale  # 'en'
+build_notification(catalog, evento, ["fr"]).locale  # 'es': el default_locale
+```
+
+En un aviso de grupo, cada copia se redacta en el idioma de su miembro.
+
+### Texto por canal
+
+Un tipo puede darle a un canal un título o un cuerpo propios. Lo que el canal no redefine es lo
+de la bandeja:
+
+```python
+"comments.new": {
+    "category": "activity",
+    "title": "{author} comentó en {document}",
+    "channels": {"sms": {"title": "{author} comentó"}},
+}
+```
+
+El texto de cada canal se redacta al entregar, con el payload guardado. Si el evento no alcanza
+para algún canal, se rechaza al avisar; si después el catálogo cambia y un aviso viejo ya no se
+puede redactar, el canal recibe el texto de la bandeja: una entrega nunca falla por un texto.
+`render_for_channel(catalog, aviso, "sms")` devuelve lo que recibiría un canal.
+
 ## La bandeja
 
 Un almacén guarda los avisos y contesta la bandeja. Hay tres incluidos (en memoria, SQLite y
@@ -137,10 +187,11 @@ await store.purge(now=datetime.now(UTC), limit=500)  # lo vencido, por tandas
 periódico que ya tengas, hasta que devuelve menos que `limit`. Mientras un aviso vencido no se
 borra, su `dedupe_key` sigue contando como repetida.
 
-Una tabla creada con una versión anterior no tiene la columna del vencimiento:
-`create_schema()` se la agrega. Si las tablas las crea tu migración, sumá
-`ALTER TABLE campanita_notifications ADD COLUMN expires_at_ms INTEGER` (en Postgres, `BIGINT`) y el
-índice `_exp` de `postgres_schema()`.
+Una tabla creada con una versión anterior no tiene las columnas del vencimiento y del idioma:
+`create_schema()` se las agrega. Si las tablas las crea tu migración, sumá
+`ALTER TABLE campanita_notifications ADD COLUMN expires_at_ms INTEGER` (en Postgres, `BIGINT`),
+`ADD COLUMN locale TEXT` y el índice `_exp` de `postgres_schema()`. El registro de entregas es una
+tabla nueva, `campanita_deliveries`.
 
 ### Postgres
 
