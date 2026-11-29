@@ -13,12 +13,15 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   EmailChannel,
+  fromPgClient,
   fromPostgresJs,
+  fromPostgresJsListen,
   Notifier,
   parseCatalog,
   parsePolicy,
   parseQuietHours,
   PostgresDeliveryLog,
+  PostgresSignal,
   PostgresPreferenceStore,
   PostgresQuietHoursStore,
   PostgresStore,
@@ -27,6 +30,7 @@ import {
   runHttpVector,
   runPreferenceVector,
   runDeliveryLogVector,
+  runSignalVector,
   runQuietHoursVector,
   runStoreVector,
   StoreError,
@@ -368,7 +372,7 @@ describe.skipIf(URL_ === undefined)('Postgres', () => {
 
     describe('la bandeja por HTTP', () => {
       it.each(files('http'))('%s', async (file) => {
-        await runHttpVector(load('http', file), async ({ policy, available, now }) => {
+        await runHttpVector(load('http', file), async ({ policy, available, now, signal, retryMs }) => {
           const notifications = await store();
           const handle = createInboxHandler({
             store: notifications,
@@ -379,10 +383,63 @@ describe.skipIf(URL_ === undefined)('Postgres', () => {
             quietHours: await quietHours(),
             available: () => available,
             now,
+            ...(signal ? { signal, retryMs } : {}),
           });
           return { store: notifications, handle };
         });
       });
+    });
+  });
+  describe('la señal', () => {
+    let channelCounter = 0;
+    const channel = (): string => `campanita_s_${process.pid}_${(channelCounter += 1)}`;
+
+    it.each(files('senal'))('por pg: %s', async (file) => {
+      const listener = new pg.Client({ connectionString: URL_ });
+      await listener.connect();
+      const pool = new pg.Pool({ connectionString: URL_ });
+      const signal = new PostgresSignal({ listen: fromPgClient(listener), db: pool, channel: channel() });
+      await signal.start();
+      try {
+        await runSignalVector(load('senal', file), () => signal, { settleMs: 500 });
+      } finally {
+        await signal.close();
+        await listener.end();
+        await pool.end();
+      }
+    });
+
+    it.each(files('senal'))('por postgres.js: %s', async (file) => {
+      const sql = postgres(URL_!, { onnotice: () => {} });
+      const signal = new PostgresSignal({ listen: fromPostgresJsListen(sql), db: fromPostgresJs(sql), channel: channel() });
+      await signal.start();
+      try {
+        await runSignalVector(load('senal', file), () => signal, { settleMs: 500 });
+      } finally {
+        await signal.close();
+        await sql.end();
+      }
+    });
+
+    it('cruza procesos: lo que publica uno le llega al otro', async () => {
+      const name = channel();
+      const a = new pg.Client({ connectionString: URL_ });
+      const b = new pg.Client({ connectionString: URL_ });
+      await a.connect();
+      await b.connect();
+      const pool = new pg.Pool({ connectionString: URL_ });
+      const one = new PostgresSignal({ listen: fromPgClient(a), db: pool, channel: name });
+      const two = new PostgresSignal({ listen: fromPgClient(b), db: pool, channel: name });
+      await one.start();
+      await two.start();
+      const heard = new Promise<void>((resolve) => void two.subscribe('ana', resolve));
+      await one.publish('ana');
+      await heard;
+      await one.close();
+      await two.close();
+      await a.end();
+      await b.end();
+      await pool.end();
     });
   });
 });

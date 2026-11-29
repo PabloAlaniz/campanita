@@ -20,7 +20,7 @@ const vectors = readdirSync(DIR)
 
 describe('vectores http', () => {
   it.each(vectors.map((v) => [v.id, v]))('%s', async (_id, vector) => {
-    await runHttpVector(vector, ({ policy, available, now }) => {
+    await runHttpVector(vector, ({ policy, available, now, signal, retryMs }) => {
       const store = new MemoryStore();
       const handle = createInboxHandler({
         store,
@@ -31,6 +31,7 @@ describe('vectores http', () => {
         quietHours: new MemoryQuietHoursStore(),
         available: () => available,
         now,
+        ...(signal ? { signal, retryMs } : {}),
       });
       return { store, handle };
     });

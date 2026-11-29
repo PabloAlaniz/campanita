@@ -17,6 +17,7 @@ from campanita import Draft, parse_policy
 from campanita._inbox import from_ms
 from campanita.http import InboxApp, decode_cursor, decode_cursor_parts, encode_cursor, from_iso, to_iso
 from campanita.ports import NotificationStore, PreferenceStore, QuietHoursStore
+from campanita.signals import MemorySignal
 from campanita.stores import (
     MemoryPreferenceStore,
     MemoryQuietHoursStore,
@@ -102,6 +103,67 @@ async def call(
     return Reply(start["status"], headers, json.loads(content["body"]))
 
 
+def parse_events(text: str) -> list[dict[str, str]]:
+    """Los campos de un flujo de eventos hasta el primer evento, sin los comentarios."""
+    fields: list[dict[str, str]] = []
+    for line in text.split("\n"):
+        if line == "" and any(f["field"] == "data" for f in fields):
+            break
+        if line == "" or line.startswith(":"):
+            continue
+        name, _, value = line.partition(": ")
+        fields.append({"field": name, "value": value})
+    return fields
+
+
+async def call_events(
+    app: InboxApp, path: str, *, query: list[tuple[str, str]], extra: dict[str, Any]
+) -> tuple[int, dict[str, str], Any]:
+    """Abre `/events`, lee hasta el primer evento y cierra la conexión.
+
+    Si la respuesta no es un flujo (un error), la devuelve entera, como `call`.
+    """
+    full = ROOT + path
+    scope: dict[str, Any] = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "https",
+        "root_path": ROOT,
+        "path": full,
+        "raw_path": full.encode("ascii"),
+        "query_string": urlencode(query).encode("ascii"),
+        "headers": [],
+        **extra,
+    }
+    closed = asyncio.Event()
+    asked = [False]
+    start: dict[str, Any] = {}
+    text = [""]
+
+    async def receive() -> dict[str, Any]:
+        if not asked[0]:
+            asked[0] = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await closed.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        if message["type"] == "http.response.start":
+            start.update(message)
+            return
+        text[0] += message.get("body", b"").decode("utf-8")
+        if "\n\n" in text[0] and "data: " in text[0]:
+            closed.set()
+
+    await asyncio.wait_for(app(scope, receive, send), timeout=5)
+    headers = {key.decode(): value.decode() for key, value in start["headers"]}
+    if headers["content-type"].startswith("application/json"):
+        return start["status"], headers, json.loads(text[0])
+    return start["status"], headers, parse_events(text[0])
+
+
 async def run_http_vector(vector: dict[str, Any], make: Callable[[], Stores]) -> None:
     clock = [0]
     stores = make()
@@ -114,6 +176,8 @@ async def run_http_vector(vector: dict[str, Any], make: Callable[[], Stores]) ->
         available=lambda _who: available,
         quiet_hours=stores.quiet_hours,
         now=lambda: from_ms(clock[0]),
+        signal=MemorySignal() if "retry_ms" in vector else None,
+        retry_ms=vector.get("retry_ms"),
     )
     for index, step in enumerate(vector["steps"]):
         if step["op"] == "add":
@@ -132,6 +196,26 @@ async def run_http_vector(vector: dict[str, Any], make: Callable[[], Stores]) ->
             body = json.dumps(step["body"]).encode()
         else:
             body = b""
+        if step["path"] == "/events" and step["method"] == "GET" and "retry_ms" in vector:
+            status, headers, content = await call_events(
+                app,
+                step["path"],
+                query=[(key, value) for key, value in step["query"]],
+                extra={"campanita.test.as": step["as"]},
+            )
+            expect = step["expect"]
+            if isinstance(content, list):
+                watched = {key: headers.get(key) for key in expect.get("headers", {})}
+                got_stream: Any = {"status": status, "headers": watched, "events": content}
+            else:
+                got_stream = {"status": status, "body": {"error": {"code": content["error"]["code"]}}}
+            if got_stream != expect:
+                raise AssertionError(
+                    f"{vector['id']} paso {index} ({step['note']}), GET /events:\n"
+                    f"  se esperaba: {expect!r}\n"
+                    f"  se obtuvo:   {got_stream!r}"
+                )
+            continue
         reply = await call(
             app,
             step["method"],

@@ -2115,6 +2115,54 @@ def registro_reclamos() -> dict:
 
 
 # ---------------------------------------------------------------------------
+# La señal de cambios: quién escucha a quién.
+# ---------------------------------------------------------------------------
+
+
+class Senal:
+    def __init__(self) -> None:
+        self.oyentes: list[tuple[str, str]] = []
+        self.steps: list[dict] = []
+
+    def subscribe(self, note: str, listener: str, recipient: str) -> None:
+        assert all(name != listener for name, _ in self.oyentes)
+        self.oyentes.append((listener, recipient))
+        self.steps.append(
+            {"note": note, "op": "subscribe", "listener": listener, "recipient_id": recipient, "expect": None}
+        )
+
+    def unsubscribe(self, note: str, listener: str) -> None:
+        self.oyentes = [(name, who) for name, who in self.oyentes if name != listener]
+        self.steps.append({"note": note, "op": "unsubscribe", "listener": listener, "expect": None})
+
+    def publish(self, note: str, recipient: str) -> list[str]:
+        got = [name for name, who in self.oyentes if who == recipient]
+        self.steps.append({"note": note, "op": "publish", "recipient_id": recipient, "expect": got})
+        return got
+
+
+def senal_basico() -> dict:
+    g = Senal()
+    assert g.publish("sin oyentes no pasa nada", "ana") == []
+    g.subscribe("una pestaña de ana", "a1", "ana")
+    g.subscribe("otra pestaña de ana", "a2", "ana")
+    g.subscribe("una de beto", "b1", "beto")
+    assert g.publish("le llega a cada oyente de ana, una vez", "ana") == ["a1", "a2"]
+    assert g.publish("y a beto lo suyo", "beto") == ["b1"]
+    assert g.publish("el destinatario es texto exacto", "Ana") == []
+    g.unsubscribe("se cierra una pestaña", "a1")
+    assert g.publish("ya no le llega", "ana") == ["a2"]
+    g.subscribe("se abre otra", "a3", "ana")
+    assert g.publish("llega a las que escuchan ahora", "ana") == ["a2", "a3"]
+    g.subscribe("alguien llamado como una propiedad heredada", "c1", "__proto__")
+    assert g.publish("es un destinatario más", "__proto__") == ["c1"]
+    g.subscribe("un destinatario con espacios y dos puntos", "d1", "a: b")
+    assert g.publish("no se confunde con otro", "a") == []
+    assert g.publish("le llega al suyo", "a: b") == ["d1"]
+    return vector("senal/basico", "senal", g.steps)
+
+
+# ---------------------------------------------------------------------------
 # El recorrido completo: armar, guardar y entregar.
 #
 # Junta las piezas de arriba tal cual: el armado, el modelo de la bandeja, las
@@ -3629,9 +3677,17 @@ def ok(body: dict) -> dict:
     return {"status": 200, "body": body}
 
 
+EVENTOS_CABECERAS = {
+    "content-type": "text/event-stream",
+    "cache-control": "no-store",
+    "x-accel-buffering": "no",
+}
+
+
 class Servidor:
-    def __init__(self, policy: dict, available: list[str]) -> None:
+    def __init__(self, policy: dict, available: list[str], retry_ms: int | None = None) -> None:
         self.policy, self.available = policy, available
+        self.retry_ms = retry_ms
         self.modelo = Modelo()
         self.ajustes: dict[tuple[str, str | None], dict] = {}
         self.horarios: dict[str, dict] = {}
@@ -3644,6 +3700,8 @@ class Servidor:
             allowed = ("POST",)
         elif id_only:
             allowed = ("DELETE",)
+        elif path == "/events" and self.retry_ms is not None:
+            allowed = ("GET",)
         elif path in RUTAS:
             allowed = RUTAS[path] if isinstance(RUTAS[path], tuple) else (RUTAS[path],)
         else:
@@ -3665,13 +3723,21 @@ class Servidor:
             return ok({"deleted": self.modelo.delete(row_id, who)})
         if path == "/feed":
             return self.feed(who, params, at_ms)
-        if path == "/unread-count":
+        if path in ("/unread-count", "/events"):
             cap_text = params.get("cap", "99")
             if not DECIMAL.fullmatch(cap_text) or int(cap_text) > 1000:
                 return falla(400, "invalid_cap")
             cap = int(cap_text)
             n = self.modelo.count_unread(who, params.get("scope"), cap + 1, at_ms)
-            return ok({"count": min(n, cap), "capped": n > cap})
+            estado = {"count": min(n, cap), "capped": n > cap}
+            if path == "/unread-count":
+                return ok(estado)
+            events = [{"field": "retry", "value": str(self.retry_ms)}]
+            events += [
+                {"field": "event", "value": "unread"},
+                {"field": "data", "value": json.dumps(estado, separators=(",", ":"))},
+            ]
+            return {"status": 200, "headers": EVENTOS_CABECERAS, "events": events}
         if path == "/feed/read-all":
             return self.read_all(who, body, raw, at_ms)
         if path == "/preferences":
@@ -3753,10 +3819,13 @@ class Servidor:
 class Pedidos:
     """Arma los pasos de un vector `http` contra el servidor de juguete."""
 
-    def __init__(self, policy: dict | None = None, available: list[str] | None = None) -> None:
+    def __init__(
+        self, policy: dict | None = None, available: list[str] | None = None, retry_ms: int | None = None
+    ) -> None:
         self.policy = EJEMPLO if policy is None else policy
         self.available = ["email"] if available is None else available
-        self.servidor = Servidor(self.policy, self.available)
+        self.retry_ms = retry_ms
+        self.servidor = Servidor(self.policy, self.available, retry_ms)
         self.steps: list[dict] = []
         self.clock = 100_000
 
@@ -3785,14 +3854,16 @@ class Pedidos:
         return got
 
     def vector(self, vector_id: str) -> dict:
-        return {
+        out = {
             "spec": SPEC,
             "id": vector_id,
             "kind": "http",
             "policy": self.policy,
             "available": self.available,
-            "steps": self.steps,
         }
+        if self.retry_ms is not None:
+            out["retry_ms"] = self.retry_ms
+        return {**out, "steps": self.steps}
 
 
 def items_of(response: dict) -> list[str]:
@@ -4064,6 +4135,38 @@ def http_vencimiento() -> dict:
     return p.vector("http/vencimiento")
 
 
+def http_eventos() -> dict:
+    p = Pedidos(retry_ms=1500)
+    for index in range(1, 4):
+        p.add(f"aviso {index}", f"n{index}", index * 1000)
+    p.add("uno de otro ámbito", "n4", 4000, scope="otro")
+    p.add("uno que vence entre el primer flujo y el segundo", "n5", 5000, expires_ms=103_500)
+    assert code_of(p.req("sin persona", "GET", "/events", who=None)) == (401, "unauthenticated")
+    assert code_of(p.req("es GET", "POST", "/events")) == (405, "method_not_allowed")
+    r = p.req("abre el flujo con el estado actual", "GET", "/events")
+    assert r["status"] == 200 and r["events"][-1]["value"] == '{"count":5,"capped":false}'
+    r = p.req("lo vencido no cuenta", "GET", "/events")
+    assert r["events"][-1]["value"] == '{"count":4,"capped":false}'
+    r = p.req("con ámbito y tope, como el contador", "GET", "/events", [("scope", "acme"), ("cap", "2")])
+    assert r["events"][-1]["value"] == '{"count":2,"capped":true}'
+    for note, value in [("tope cero", "0"), ("tope raro", "x")]:
+        assert code_of(p.req(note, "GET", "/events", [("cap", value)])) == (400, "invalid_cap")
+    assert code_of(p.req("un parámetro repetido", "GET", "/events", [("cap", "2"), ("cap", "3")])) == (
+        400,
+        "invalid_query",
+    )
+    p.req("leer uno", "POST", "/feed/n1/read")
+    r = p.req("al reconectar, el primer evento ya es el estado de ahora", "GET", "/events")
+    assert r["events"][-1]["value"] == '{"count":3,"capped":false}'
+    return p.vector("http/eventos")
+
+
+def http_sin_senal() -> dict:
+    p = Pedidos()
+    assert p.req("sin señal, /events no es una ruta", "GET", "/events") is None
+    return p.vector("http/sin-senal")
+
+
 def http_horario() -> dict:
     p = Pedidos()
     assert code_of(p.req("sin persona", "GET", "/quiet-hours", who=None)) == (401, "unauthenticated")
@@ -4097,7 +4200,7 @@ def vector(vector_id: str, kind: str, cases: list, policy: dict | None = None) -
     out: dict = {"spec": SPEC, "id": vector_id, "kind": kind}
     if policy is not None:
         out["policy"] = policy
-    secuencias = ("bandeja", "preferencias-guardadas", "silencio-guardado", "registro")
+    secuencias = ("bandeja", "preferencias-guardadas", "silencio-guardado", "registro", "senal")
     out["steps" if kind in secuencias else "cases"] = cases
     return out
 
@@ -4134,6 +4237,7 @@ ALL = [
     guardadas_restablecer,
     registro_basico,
     registro_reclamos,
+    senal_basico,
     recorrido_basico,
     recorrido_fallas,
     recorrido_duplicados,
@@ -4162,6 +4266,8 @@ ALL = [
     http_preferencias,
     http_horario,
     http_vencimiento,
+    http_eventos,
+    http_sin_senal,
 ]
 
 

@@ -7,14 +7,16 @@ quien escriba el suyo:
     await run_store_vector(vector, lambda: MiAlmacen(...))
 
 `run_preference_vector` hace lo mismo con `spec/vectors/preferencias-guardadas/`,
-`run_quiet_hours_vector` con `spec/vectors/silencio-guardado/` y
-`run_delivery_log_vector` con `spec/vectors/registro/`.
+`run_quiet_hours_vector` con `spec/vectors/silencio-guardado/`,
+`run_delivery_log_vector` con `spec/vectors/registro/` y `run_signal_vector` con
+`spec/vectors/senal/`.
 
 Cada vector necesita un almacén vacío.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -22,7 +24,14 @@ from ._catalog import Draft
 from ._inbox import FeedQuery, Notification, StoreError, from_ms, to_ms
 from ._quiet import QuietHours, parse_quiet_hours
 from ._types import Change
-from .ports import DeliveryEntry, DeliveryLogStore, NotificationStore, PreferenceStore, QuietHoursStore
+from .ports import (
+    DeliveryEntry,
+    DeliveryLogStore,
+    InboxSignal,
+    NotificationStore,
+    PreferenceStore,
+    QuietHoursStore,
+)
 
 
 def notification_to_wire(item: Notification) -> dict[str, Any]:
@@ -259,3 +268,55 @@ async def run_delivery_log_vector(
                 f"  se esperaba: {step['expect']!r}\n"
                 f"  se obtuvo:   {got!r}"
             )
+
+
+async def run_signal_vector(
+    vector: Mapping[str, Any],
+    make_signal: Callable[[], InboxSignal | Awaitable[InboxSignal]],
+    *,
+    settle_s: float = 0.0,
+) -> None:
+    """Corre un vector de tipo `senal`. Lanza `AssertionError` en el primer paso
+    que no coincide, diciendo cuál.
+
+    Una señal entre procesos avisa un poco después de publicar: `settle_s` es
+    cuánto se espera, como mucho, a que lleguen los avisos (y, si no se espera
+    ninguno, cuánto se espera para ver que no llegue nada).
+    """
+    if vector.get("kind") != "senal":
+        raise ValueError("run_signal_vector sólo corre vectores de tipo `senal`")
+    made = make_signal()
+    signal = await made if isinstance(made, Awaitable) else made
+    received: list[str] = []
+    unsubscribe: dict[str, Callable[[], Awaitable[None]]] = {}
+
+    def listener_for(name: str) -> Callable[[], None]:
+        return lambda: received.append(name)
+
+    for index, step in enumerate(vector["steps"]):
+        got: Any = None
+        if step["op"] == "subscribe":
+            unsubscribe[step["listener"]] = await signal.subscribe(
+                step["recipient_id"], listener_for(step["listener"])
+            )
+        elif step["op"] == "unsubscribe":
+            await unsubscribe.pop(step["listener"])()
+        elif step["op"] == "publish":
+            received.clear()
+            await signal.publish(step["recipient_id"])
+            expected = len(step["expect"])
+            waited = 0.0
+            while settle_s and waited < settle_s and (len(received) < expected or expected == 0):
+                await asyncio.sleep(0.01)
+                waited += 0.01
+            got = list(received)
+        else:
+            raise ValueError(f"operación desconocida: {step['op']}")
+        if got != step["expect"]:
+            raise AssertionError(
+                f"{vector['id']} paso {index} ({step['note']}), operación `{step['op']}`:\n"
+                f"  se esperaba: {step['expect']!r}\n"
+                f"  se obtuvo:   {got!r}"
+            )
+    for stop in unsubscribe.values():
+        await stop()

@@ -1,6 +1,6 @@
 # Puertos
 
-El núcleo de campanita decide; no guarda, no envía y no dibuja. Todo eso entra por cinco puertos.
+El núcleo de campanita decide; no guarda, no envía y no dibuja. Todo eso entra por seis puertos.
 Están declarados en [`python/src/campanita/ports.py`](../python/src/campanita/ports.py) y en
 [`ts/src/ports.ts`](../ts/src/ports.ts).
 
@@ -11,6 +11,7 @@ Están declarados en [`python/src/campanita/ports.py`](../python/src/campanita/p
 | `QuietHoursStore` | Guardar el horario de no molestar de cada persona | Especificado, con secuencias de conformidad |
 | `DeliveryChannel` | Entregar un aviso fuera de la bandeja | Especificado dentro del recorrido; incluye email, Slack y push |
 | `DeliveryLogStore` | Anotar qué pasó con cada entrega y repartir los reintentos | Especificado, con secuencias de conformidad |
+| `InboxSignal` | Avisar que la bandeja de alguien cambió, entre procesos | Especificado, con secuencias de conformidad |
 
 La **bandeja** no es un puerto: es lo que se lee del `NotificationStore`. Cualquier superficie
 que la muestre (un panel web, una app, un bot) es un cliente de esa lectura, y para eso está el
@@ -47,6 +48,17 @@ toca a la vez no reciben la misma entrada.
 | SQLite | `campanita.stores.SqliteDeliveryLog` | todavía no |
 | Cloudflare D1 | no aplica | `D1DeliveryLog` |
 | Postgres | `campanita.stores.PostgresDeliveryLog` | `PostgresDeliveryLog` |
+
+## La señal de cambios
+
+Su comportamiento está en la sección "La señal de cambios" del spec y en las secuencias de
+[`spec/vectors/senal/`](../spec/vectors/senal). Una señal entre procesos avisa un poco después de
+publicar: el corredor (`run_signal_vector` / `runSignalVector`) espera lo que se le indique.
+
+| Adaptador | Python | TypeScript |
+|---|---|---|
+| En memoria (un proceso) | `campanita.signals.MemorySignal` | `MemorySignal` |
+| Postgres (`LISTEN`/`NOTIFY`) | `campanita.signals.PostgresSignal` | `PostgresSignal`, con `pg` o postgres.js |
 
 ## El almacén de preferencias
 

@@ -87,6 +87,7 @@ export {
   recipientFromVectorRequest,
   runDeliveryLogVector,
   runHttpVector,
+  runSignalVector,
   runPreferenceVector,
   runQuietHoursVector,
   runStoreVector,
@@ -104,12 +105,15 @@ export {
   postgresSchema,
 } from './stores/postgres.js';
 export type { PostgresJsLike, PostgresLike } from './stores/postgres.js';
+export { fromPgClient, fromPostgresJsListen, MemorySignal, PostgresSignal } from './signals.js';
+export type { PgClientLike, PostgresJsListenLike, PostgresListenLike } from './signals.js';
 export type {
   DeliveryChannel,
   DeliveryEntry,
   DeliveryLogStore,
   DeliveryOutcome,
   DeliveryResult,
+  InboxSignal,
   NotificationStore,
   PreferenceStore,
   QuietHoursStore,

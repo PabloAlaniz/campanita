@@ -20,6 +20,7 @@ from .ports import (
     DeliveryEntry,
     DeliveryLogStore,
     DeliveryResult,
+    InboxSignal,
     NotificationStore,
     PreferenceStore,
     QuietHoursStore,
@@ -83,6 +84,7 @@ class Notifier:
         retry_delays_ms: Sequence[int] = (),
         dispatch: Callable[[Notification], Awaitable[object] | object] | None = None,
         locales: Callable[[str, str | None], Sequence[str] | Awaitable[Sequence[str]]] | None = None,
+        signal: InboxSignal | None = None,
     ) -> None:
         self._policy = policy
         self._catalog = catalog
@@ -112,6 +114,8 @@ class Notifier:
         #: Los idiomas de cada destinatario, en orden. Sin función, ninguno: vale
         #: el idioma por defecto de cada tipo.
         self._locales = locales
+        #: Con señal, cada aviso nuevo le avisa a quien escucha esa bandeja.
+        self._signal = signal
 
     async def notify(
         self,
@@ -159,6 +163,11 @@ class Notifier:
             await self._store.add(copy, id=copy_id, created_at=at, expires_at=expires)
             for copy, copy_id in drafts
         ]
+        if self._signal is not None:
+            await self._signal.publish(added.notification.recipient_id)
+            for copy_result in copies:
+                if copy_result.created:
+                    await self._signal.publish(copy_result.notification.recipient_id)
 
         if self._dispatch is not None:
             value = self._dispatch(added.notification)

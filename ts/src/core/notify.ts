@@ -4,6 +4,7 @@ import type {
   DeliveryEntry,
   DeliveryLogStore,
   DeliveryResult,
+  InboxSignal,
   NotificationStore,
   PreferenceStore,
   QuietHoursStore,
@@ -101,6 +102,8 @@ export interface NotifierOptions {
    * ninguno: vale el idioma por defecto de cada tipo.
    */
   readonly locales?: (recipientId: string, scope: string | null) => readonly string[] | Promise<readonly string[]>;
+  /** Con señal, cada aviso nuevo le avisa a quien escucha esa bandeja. */
+  readonly signal?: InboxSignal;
 }
 
 /**
@@ -170,6 +173,11 @@ export class Notifier {
     const copies: AddResult[] = [];
     for (const [index, member] of members.entries()) {
       copies.push(await store.add(drafts[index]!, { id: member.id, createdAt, expiresAt }));
+    }
+    const signal = this.#options.signal;
+    if (signal !== undefined) {
+      await signal.publish(added.notification.recipientId);
+      for (const copy of copies) if (copy.created) await signal.publish(copy.notification.recipientId);
     }
 
     if (this.#options.dispatch !== undefined) {

@@ -16,7 +16,7 @@ El núcleo no conoce la base, el canal ni la superficie que muestra la bandeja.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
@@ -202,4 +202,25 @@ class DeliveryLogStore(Protocol):
         atómico: dos procesos a la vez no reciben la misma. Lanza
         `StoreError("invalid_limit")`.
         """
+        ...
+
+
+class InboxSignal(Protocol):
+    """El aviso de que la bandeja de alguien cambió. No dice qué: quien escucha vuelve a leer.
+
+    Su comportamiento es el de `spec/vectors/senal/`. Las incluidas están en
+    `campanita.signals`.
+    """
+
+    async def subscribe(
+        self, recipient_id: str, listener: Callable[[], None]
+    ) -> Callable[[], Awaitable[None]]:
+        """Llama a `listener` cada vez que se publique para esa persona.
+
+        Devuelve con qué dejar de escuchar.
+        """
+        ...
+
+    async def publish(self, recipient_id: str) -> None:
+        """Avisa a todos los que escuchan a esa persona, en cualquier proceso conectado."""
         ...

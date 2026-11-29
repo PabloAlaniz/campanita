@@ -1,0 +1,501 @@
+{
+ "spec": "0",
+ "id": "http/eventos",
+ "kind": "http",
+ "policy": {
+  "security": {
+   "email": {
+    "default": true,
+    "locked": true
+   },
+   "push": {
+    "default": true,
+    "locked": true
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "invitations": {
+   "email": {
+    "default": true
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "activity": {
+   "email": {
+    "default": false
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  },
+  "digest": {
+   "email": {
+    "default": true
+   },
+   "push": {
+    "default": false
+   },
+   "inapp": {
+    "default": true,
+    "locked": true
+   }
+  }
+ },
+ "available": [
+  "email"
+ ],
+ "retry_ms": 1500,
+ "steps": [
+  {
+   "note": "aviso 1",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "locale": null
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "locale": null,
+     "created_at_ms": 1000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "aviso 2",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "locale": null
+   },
+   "id": "n2",
+   "at_ms": 2000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n2",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "locale": null,
+     "created_at_ms": 2000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "aviso 3",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "locale": null
+   },
+   "id": "n3",
+   "at_ms": 3000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n3",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "locale": null,
+     "created_at_ms": 3000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "uno de otro ámbito",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": "otro",
+    "dedupe_key": null,
+    "locale": null
+   },
+   "id": "n4",
+   "at_ms": 4000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n4",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": "otro",
+     "dedupe_key": null,
+     "locale": null,
+     "created_at_ms": 4000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "uno que vence entre el primer flujo y el segundo",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "locale": null
+   },
+   "id": "n5",
+   "at_ms": 5000,
+   "expires_at_ms": 103500,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n5",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "locale": null,
+     "created_at_ms": 5000,
+     "expires_at_ms": 103500,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "sin persona",
+   "op": "request",
+   "as": null,
+   "method": "GET",
+   "path": "/events",
+   "query": [],
+   "at_ms": 101000,
+   "expect": {
+    "status": 401,
+    "body": {
+     "error": {
+      "code": "unauthenticated"
+     }
+    }
+   }
+  },
+  {
+   "note": "es GET",
+   "op": "request",
+   "as": "ana",
+   "method": "POST",
+   "path": "/events",
+   "query": [],
+   "at_ms": 102000,
+   "expect": {
+    "status": 405,
+    "body": {
+     "error": {
+      "code": "method_not_allowed"
+     }
+    }
+   }
+  },
+  {
+   "note": "abre el flujo con el estado actual",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/events",
+   "query": [],
+   "at_ms": 103000,
+   "expect": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream",
+     "cache-control": "no-store",
+     "x-accel-buffering": "no"
+    },
+    "events": [
+     {
+      "field": "retry",
+      "value": "1500"
+     },
+     {
+      "field": "event",
+      "value": "unread"
+     },
+     {
+      "field": "data",
+      "value": "{\"count\":5,\"capped\":false}"
+     }
+    ]
+   }
+  },
+  {
+   "note": "lo vencido no cuenta",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/events",
+   "query": [],
+   "at_ms": 104000,
+   "expect": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream",
+     "cache-control": "no-store",
+     "x-accel-buffering": "no"
+    },
+    "events": [
+     {
+      "field": "retry",
+      "value": "1500"
+     },
+     {
+      "field": "event",
+      "value": "unread"
+     },
+     {
+      "field": "data",
+      "value": "{\"count\":4,\"capped\":false}"
+     }
+    ]
+   }
+  },
+  {
+   "note": "con ámbito y tope, como el contador",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/events",
+   "query": [
+    [
+     "scope",
+     "acme"
+    ],
+    [
+     "cap",
+     "2"
+    ]
+   ],
+   "at_ms": 105000,
+   "expect": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream",
+     "cache-control": "no-store",
+     "x-accel-buffering": "no"
+    },
+    "events": [
+     {
+      "field": "retry",
+      "value": "1500"
+     },
+     {
+      "field": "event",
+      "value": "unread"
+     },
+     {
+      "field": "data",
+      "value": "{\"count\":2,\"capped\":true}"
+     }
+    ]
+   }
+  },
+  {
+   "note": "tope cero",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/events",
+   "query": [
+    [
+     "cap",
+     "0"
+    ]
+   ],
+   "at_ms": 106000,
+   "expect": {
+    "status": 400,
+    "body": {
+     "error": {
+      "code": "invalid_cap"
+     }
+    }
+   }
+  },
+  {
+   "note": "tope raro",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/events",
+   "query": [
+    [
+     "cap",
+     "x"
+    ]
+   ],
+   "at_ms": 107000,
+   "expect": {
+    "status": 400,
+    "body": {
+     "error": {
+      "code": "invalid_cap"
+     }
+    }
+   }
+  },
+  {
+   "note": "un parámetro repetido",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/events",
+   "query": [
+    [
+     "cap",
+     "2"
+    ],
+    [
+     "cap",
+     "3"
+    ]
+   ],
+   "at_ms": 108000,
+   "expect": {
+    "status": 400,
+    "body": {
+     "error": {
+      "code": "invalid_query"
+     }
+    }
+   }
+  },
+  {
+   "note": "leer uno",
+   "op": "request",
+   "as": "ana",
+   "method": "POST",
+   "path": "/feed/n1/read",
+   "query": [],
+   "at_ms": 109000,
+   "expect": {
+    "status": 200,
+    "body": {
+     "changed": true
+    }
+   }
+  },
+  {
+   "note": "al reconectar, el primer evento ya es el estado de ahora",
+   "op": "request",
+   "as": "ana",
+   "method": "GET",
+   "path": "/events",
+   "query": [],
+   "at_ms": 110000,
+   "expect": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream",
+     "cache-control": "no-store",
+     "x-accel-buffering": "no"
+    },
+    "events": [
+     {
+      "field": "retry",
+      "value": "1500"
+     },
+     {
+      "field": "event",
+      "value": "unread"
+     },
+     {
+      "field": "data",
+      "value": "{\"count\":3,\"capped\":false}"
+     }
+    ]
+   }
+  }
+ ]
+}

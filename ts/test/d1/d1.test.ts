@@ -332,7 +332,7 @@ it('no molestar sobre D1: lo no urgente se silencia', async () => {
 
 describe('la bandeja por HTTP sobre D1', () => {
   it.each(files('http'))('%s', async (file) => {
-    await runHttpVector(load('http', file), async ({ policy, available, now }) => {
+    await runHttpVector(load('http', file), async ({ policy, available, now, signal, retryMs }) => {
       const notifications = await store();
       const handle = createInboxHandler({
         store: notifications,
@@ -343,6 +343,7 @@ describe('la bandeja por HTTP sobre D1', () => {
         quietHours: await quietHours(),
         available: () => available,
         now,
+        ...(signal ? { signal, retryMs } : {}),
       });
       return { store: notifications, handle };
     });

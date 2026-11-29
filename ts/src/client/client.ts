@@ -72,6 +72,8 @@ export interface InboxClient {
   updatePreferences(patch: PreferencesPatch, options?: ScopeOptions): Promise<PreferencesResponse>;
   getQuietHours(options?: { readonly signal?: AbortSignal }): Promise<QuietHours | null>;
   setQuietHours(quietHours: QuietHours, options?: { readonly signal?: AbortSignal }): Promise<QuietHours>;
+  /** La URL de `/events`, para abrirla con `EventSource`. */
+  eventsUrl(options?: { readonly scope?: string | null; readonly cap?: number }): string;
 }
 
 export function createInboxClient(options: InboxClientOptions): InboxClient {
@@ -118,6 +120,13 @@ export function createInboxClient(options: InboxClientOptions): InboxClient {
   }
 
   return {
+    eventsUrl: (o = {}) => {
+      const query = new URLSearchParams();
+      if (o.scope !== undefined && o.scope !== null) query.set('scope', o.scope);
+      if (o.cap !== undefined) query.set('cap', String(o.cap));
+      const qs = query.toString();
+      return `${base}/events${qs ? `?${qs}` : ''}`;
+    },
     feed: (o = {}) =>
       call('GET', '/feed', {
         limit: o.limit,

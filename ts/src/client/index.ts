@@ -2,7 +2,7 @@
 export { createInboxClient, InboxRequestError } from './client.js';
 export type { FeedOptions, InboxClient, InboxClientOptions, ScopeOptions } from './client.js';
 export { createInboxStore } from './store.js';
-export type { InboxSnapshot, InboxStore, InboxStoreOptions } from './store.js';
+export type { EventSourceLike, InboxSnapshot, InboxStore, InboxStoreOptions } from './store.js';
 export type {
   FeedResponse,
   InboxErrorCode,

@@ -154,3 +154,14 @@ export interface DeliveryLogStore {
    */
   due(options: { now: Date; limit: number; claimUntil: Date }): Promise<DeliveryEntry[]>;
 }
+
+/**
+ * El aviso de que la bandeja de alguien cambió. No dice qué: quien escucha
+ * vuelve a leer. Su comportamiento es el de `spec/vectors/senal/`.
+ */
+export interface InboxSignal {
+  /** Llama a `listener` cada vez que se publique para esa persona. Devuelve con qué dejar de escuchar. */
+  subscribe(recipientId: string, listener: () => void): Promise<() => Promise<void>>;
+  /** Avisa a todos los que escuchan a esa persona, en cualquier proceso conectado. */
+  publish(recipientId: string): Promise<void>;
+}

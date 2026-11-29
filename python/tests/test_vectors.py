@@ -212,5 +212,6 @@ def test_todos_los_tipos_de_vector_tienen_quien_los_corra() -> None:
         "silencio-guardado",
         "http",
         "registro",
+        "senal",
     }
     assert {load(path)["kind"] for path in VECTORS} == corridos

@@ -42,14 +42,17 @@
 - La bandeja por HTTP: un contrato especificado, con vectores, para leer la bandeja y cambiar
   preferencias y horario; el adaptador (Web Fetch en TypeScript, ASGI en Python), y del lado de
   la interfaz un cliente, un store con polling y acciones optimistas, y hooks de React.
+- Avisos al instante: una señal de cambios (en memoria o con `LISTEN`/`NOTIFY` de Postgres) y un
+  flujo de Server-Sent Events sobre el mismo contrato; el store lo escucha y, si se corta, vuelve
+  a preguntar, sin preguntar con la pestaña oculta y esperando más cuando el servidor falla.
 
 ## Lo que sigue
 
 1. **Más de push.** Los transportes en Python, uno para FCM, y del lado del navegador, suscribir
    y mostrar el aviso desde el service worker.
 2. **Más de email.** SMTP en TypeScript, mensajes en HTML y qué hacer con los rebotes.
-3. **Avisos al instante.** Hoy la interfaz mira el contador cada tanto; después, Server-Sent
-   Events sobre el mismo contrato.
+3. **Una sola pestaña escucha.** Hoy cada pestaña abre su propio flujo o pregunta por su cuenta;
+   después, una sola, que les pasa el estado a las demás.
 4. **Un servicio listo para desplegar.** El contrato HTTP en un proceso propio, con su base, para
    quien no quiera embeber la librería.
 5. **Entregar después lo silenciado**: un resumen de lo que no salió durante el horario de no

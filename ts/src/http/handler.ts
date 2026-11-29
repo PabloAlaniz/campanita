@@ -16,7 +16,7 @@ import { effectiveMatrix, validatePatch } from '../core/channels.js';
 import { checkCap } from '../core/inbox.js';
 import { InvalidQuietHoursError, localMinute, parseQuietHours } from '../core/quiet.js';
 import { PatchRejectedError, type Policy } from '../core/types.js';
-import type { NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
+import type { InboxSignal, NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
 import {
   decodeCursor,
   encodeCursor,
@@ -46,6 +46,15 @@ export interface InboxHandlerOptions {
   readonly quietHours?: QuietHoursStore;
   /** La hora del servidor. Para pruebas. */
   readonly now?: () => Date;
+  /**
+   * Con señal, se sirve `/events`, el contador al instante. Las rutas que
+   * marcan como leído o borran publican en ella.
+   */
+  readonly signal?: InboxSignal;
+  /** Cuánto espera el navegador antes de reconectar `/events`. Sin valor, no se manda. */
+  readonly retryMs?: number;
+  /** Cada cuánto, sin eventos, `/events` manda un comentario para que un proxy no corte. Sin valor, nunca. */
+  readonly keepaliveMs?: number;
 }
 
 export type InboxHandler = (request: Request) => Promise<Response | null>;
@@ -69,6 +78,13 @@ const MENSAJES: Record<InboxErrorCode, string> = {
 };
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+
+const EVENT_HEADERS = {
+  'content-type': 'text/event-stream',
+  'cache-control': 'no-store',
+  // Sin esta, algunos proxies juntan la respuesta y no sale nada hasta que termina.
+  'x-accel-buffering': 'no',
+};
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: HEADERS });
@@ -102,18 +118,27 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 type Route =
-  | { name: 'feed' | 'count' | 'readAll' | 'preferences' | 'quietHours'; methods: readonly string[] }
+  | { name: 'feed' | 'count' | 'readAll' | 'preferences' | 'quietHours' | 'events'; methods: readonly string[] }
   | { name: 'read' | 'delete'; methods: readonly string[]; id: string };
 
 export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
   const base = (options.basePath ?? '').replace(/\/+$/, '');
   const now = options.now ?? (() => new Date());
-  const { store, policy, preferences, quietHours } = options;
+  const { store, policy, preferences, quietHours, signal, retryMs, keepaliveMs } = options;
+  for (const [name, value] of [
+    ['retryMs', retryMs],
+    ['keepaliveMs', keepaliveMs],
+  ] as const) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) {
+      throw new TypeError(`\`${name}\` tiene que ser un entero de milisegundos mayor que cero`);
+    }
+  }
   const withPreferences = policy !== undefined && preferences !== undefined;
 
   function route(path: string): Route | null {
     if (path === '/feed') return { name: 'feed', methods: ['GET'] };
     if (path === '/unread-count') return { name: 'count', methods: ['GET'] };
+    if (path === '/events' && signal !== undefined) return { name: 'events', methods: ['GET'] };
     if (path === '/feed/read-all') return { name: 'readAll', methods: ['POST'] };
     if (path === '/preferences' && withPreferences) return { name: 'preferences', methods: ['GET', 'PATCH'] };
     if (path === '/quiet-hours' && quietHours) return { name: 'quietHours', methods: ['GET', 'PUT'] };
@@ -173,12 +198,80 @@ export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
   async function count(who: string, params: Map<string, string>): Promise<Response> {
     const cap = boundedInt(params.get('cap'), 99, 1000);
     if (cap === null) return fail(400, 'invalid_cap');
-    const n = await store.countUnread(who, {
-      scope: params.get('scope') ?? null,
-      cap: checkCap(cap + 1),
-      now: now(),
+    return json(200, await unread(who, params.get('scope') ?? null, cap));
+  }
+
+  async function unread(who: string, scope: string | null, cap: number): Promise<{ count: number; capped: boolean }> {
+    const n = await store.countUnread(who, { scope, cap: checkCap(cap + 1), now: now() });
+    return { count: Math.min(n, cap), capped: n > cap };
+  }
+
+  async function publish(who: string, changed: boolean | number): Promise<void> {
+    if (signal !== undefined && changed) await signal.publish(who);
+  }
+
+  /** El flujo de `/events`: el estado al abrir y cada vez que la señal avisa y cambió. */
+  function events(who: string, params: Map<string, string>, request: Request): Response {
+    const cap = boundedInt(params.get('cap'), 99, 1000);
+    if (cap === null) return fail(400, 'invalid_cap');
+    const scope = params.get('scope') ?? null;
+    const encoder = new TextEncoder();
+    let closed = false;
+    let unsubscribe: (() => Promise<void>) | null = null;
+    let keepalive: ReturnType<typeof setInterval> | null = null;
+    const close = (): void => {
+      if (closed) return;
+      closed = true;
+      if (keepalive !== null) clearInterval(keepalive);
+      void unsubscribe?.();
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let last: string | null = null;
+        let prefix = retryMs === undefined ? '' : `retry: ${retryMs}\n`;
+        let lastSent = Date.now();
+        let running = false;
+        let again = false;
+        // De a una lectura por vez: un aviso que llega mientras se cuenta hace
+        // que se cuente de nuevo al terminar, y no se pierde.
+        const push = async (): Promise<void> => {
+          if (running) {
+            again = true;
+            return;
+          }
+          running = true;
+          try {
+            do {
+              again = false;
+              const data = JSON.stringify(await unread(who, scope, cap));
+              if (!closed && data !== last) {
+                controller.enqueue(encoder.encode(`${prefix}event: unread\ndata: ${data}\n\n`));
+                last = data;
+                prefix = '';
+                lastSent = Date.now();
+              }
+            } while (again && !closed);
+          } catch (error) {
+            if (!closed) controller.error(error);
+            close();
+          } finally {
+            running = false;
+          }
+        };
+        unsubscribe = await signal!.subscribe(who, () => void push());
+        request.signal?.addEventListener('abort', close);
+        await push();
+        if (keepaliveMs !== undefined) {
+          keepalive = setInterval(() => {
+            if (closed || Date.now() - lastSent < keepaliveMs) return;
+            controller.enqueue(encoder.encode(': sigo\n\n'));
+            lastSent = Date.now();
+          }, keepaliveMs);
+        }
+      },
+      cancel: close,
     });
-    return json(200, { count: Math.min(n, cap), capped: n > cap });
+    return new Response(stream, { status: 200, headers: EVENT_HEADERS });
   }
 
   async function readAll(who: string, request: Request): Promise<Response> {
@@ -197,6 +290,7 @@ export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
       scope: scope ?? null,
       category: category ?? null,
     });
+    await publish(who, changed);
     return json(200, { changed });
   }
 
@@ -254,10 +348,18 @@ export function createInboxHandler(options: InboxHandlerOptions): InboxHandler {
         return feed(who, params);
       case 'count':
         return count(who, params);
-      case 'read':
-        return json(200, { changed: await store.markRead(target.id, who, now()) });
-      case 'delete':
-        return json(200, { deleted: await store.delete(target.id, who) });
+      case 'read': {
+        const changed = await store.markRead(target.id, who, now());
+        await publish(who, changed);
+        return json(200, { changed });
+      }
+      case 'delete': {
+        const deleted = await store.delete(target.id, who);
+        await publish(who, deleted);
+        return json(200, { deleted });
+      }
+      case 'events':
+        return events(who, params, request);
       case 'readAll':
         return readAll(who, request);
       case 'preferences':

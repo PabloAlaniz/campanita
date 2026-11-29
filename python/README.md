@@ -497,6 +497,32 @@ app.mount(
   así que funciona montada en cualquier prefijo.
 - El contrato no autentica ni limita el ritmo de pedidos: eso va en tu aplicación.
 
+### Al instante
+
+Con una **señal**, `InboxApp` sirve además `GET /events`, un flujo de Server-Sent Events con el
+contador: la interfaz se entera apenas llega un aviso o se marca uno como leído en otra pestaña,
+sin preguntar cada tanto.
+
+```python
+from campanita.signals import MemorySignal, PostgresSignal
+
+signal = MemorySignal()  # un solo proceso
+# Varios procesos con una base compartida: LISTEN/NOTIFY, con una conexión propia para escuchar.
+signal = PostgresSignal(await psycopg.AsyncConnection.connect(url, autocommit=True), pool)
+await signal.start()
+
+notifier = Notifier(..., signal=signal)  # cada aviso nuevo avisa
+app.mount("/api/avisos", InboxApp(..., signal=signal, retry_ms=5_000, keepalive_ms=25_000))
+```
+
+- **El flujo manda el estado, no lo que pasó**: el contador al abrir y cada vez que cambia. Al
+  reconectar no hay nada que reenviar.
+- `retry_ms` le dice al navegador cuánto esperar para reconectar; `keepalive_ms`, cada cuánto
+  mandar un comentario para que un proxy no corte la conexión. Los dos son opcionales y sin valor
+  por defecto.
+- Marcar como leído y borrar por HTTP publican en la señal. Lo que vence no publica: se nota la
+  próxima vez que se cuenta.
+
 `campanita.http` también trae los ayudantes del cable (`encode_cursor`, `decode_cursor`,
 `to_iso`, `from_iso`, `item_to_wire`), para quien escriba el adaptador de otro framework.
 

@@ -18,7 +18,7 @@ La versión 0 es un borrador y puede cambiar sin aviso. Cubre siete cosas:
   corresponden, con el registro de cada entrega y sus reintentos.
 - **El email**: qué mensaje sale de un aviso y qué direcciones se aceptan.
 - **La bandeja por HTTP**: el contrato con el que una interfaz lee la bandeja y cambia las
-  preferencias y el horario de una persona.
+  preferencias y el horario de una persona, y se entera al instante de lo que cambió.
 
 El spec no nombra categorías, canales ni tipos propios. Los que aparecen en los ejemplos y en los
 vectores son datos de prueba.
@@ -822,6 +822,35 @@ El horario se guarda en un **almacén de horarios**, que cumple cuando reproduce
 
 El almacén guarda el horario que le pasen, sin validarlo, y la persona es texto exacto.
 
+## La señal de cambios
+
+Una instalación puede tener una **señal**: el aviso de que la bandeja de alguien cambió. No dice
+qué cambió, sólo a quién; quien escucha vuelve a leer. Es un puerto, así que vale igual para un
+solo proceso que para varios con una base compartida.
+
+- `subscribe(recipient_id, oyente)` hace que `oyente` se llame cada vez que se publique para ese
+  destinatario. Devuelve con qué dejar de escuchar.
+- `publish(recipient_id)` avisa a todos los que escuchan a ese destinatario, en cualquier proceso
+  conectado a la misma señal.
+
+Reglas:
+
+- **El destinatario es texto exacto**, como en todo el spec: publicar para `Ana` no le avisa a
+  quien escucha a `ana`.
+- **Una publicación llega a cada oyente una vez**, y a los que escuchan en ese momento: no se
+  guarda para quien se suscriba después.
+- **La señal puede juntar publicaciones.** Varias seguidas para la misma persona pueden llegar
+  como una sola, porque quien escucha vuelve a leer el estado entero.
+- Un oyente que lanza un error no impide que se avise a los demás.
+
+Quién publica:
+
+- El recorrido, después de guardar un aviso nuevo: para su destinatario y para el de cada copia
+  que se creó. Un repetido no publica.
+- El adaptador HTTP, después de marcar como leído o borrar, cuando algo cambió.
+- Lo que vence no publica: no hay un instante en que ocurra. Quien escucha lo nota la próxima vez
+  que lee.
+
 ## La bandeja por HTTP
 
 La bandeja, las preferencias y el horario de no molestar de una persona se pueden servir por HTTP
@@ -857,9 +886,10 @@ El adaptador no autentica. Quien integra le pasa `resolve_recipient(pedido)`, qu
 | `PATCH /preferences` | `validate_patch` + `save_changes` | `{"categories": matriz}` |
 | `GET /quiet-hours` | `get_quiet_hours` | `{"quiet_hours": horario o null}` |
 | `PUT /quiet-hours` | validar + `set_quiet_hours` | `{"quiet_hours": horario}` |
+| `GET /events` | `count_unread` cada vez que la señal avisa | un flujo de eventos (ver abajo) |
 
 Las rutas de preferencias existen sólo si la instalación tiene política y almacén de
-preferencias; las del horario, sólo si tiene almacén de horarios.
+preferencias; las del horario, sólo si tiene almacén de horarios; `/events`, sólo si tiene señal.
 
 El orden en que se decide un pedido:
 
@@ -967,6 +997,38 @@ Lista con la hora del servidor como `now`: lo vencido no aparece.
   con una zona desconocida el horario nunca silenciaría nada y la persona no se enteraría. Si no,
   lo guarda y lo devuelve.
 
+### `GET /events`
+
+Un flujo de [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+con el contador de no leídos, para no tener que preguntarlo cada tanto.
+
+- Acepta `scope` y `cap`, con la misma forma y los mismos errores que `/unread-count`. Los errores
+  se contestan como siempre, en JSON y antes de abrir el flujo.
+- La respuesta es `200` con `content-type: text/event-stream`, `cache-control: no-store` y
+  `x-accel-buffering: no` (sin esta, algunos proxies juntan la respuesta y no sale nada hasta que
+  termina). No se comprime.
+- Si quien integra configuró `retry_ms`, el flujo empieza con `retry: <retry_ms>`, que le dice al
+  navegador cuánto esperar antes de reconectar. Si no, no lo manda.
+- **Apenas se abre, manda el estado actual**, y después uno cada vez que la señal avisa por esa
+  persona y el estado cambió respecto del último que mandó:
+
+```text
+event: unread
+data: {"count":3,"capped":false}
+
+```
+
+- `data` es el cuerpo de `/unread-count`, en JSON compacto: sin espacios y con las claves en ese
+  orden.
+- **Los eventos son el estado, no lo que pasó**, así que no llevan `id` y no hay nada que
+  reenviar: al reconectar, el primer evento ya es el estado actual. Un `Last-Event-ID` se ignora.
+- Si quien integra configuró `keepalive_ms`, cada ese tiempo sin eventos manda un comentario (una
+  línea que empieza con `:`), para que los proxies no corten la conexión por inactividad.
+- Cuándo cortar es de quien pide: el adaptador deja de escuchar la señal cuando la conexión se
+  cierra.
+- En las plataformas que no mantienen conexiones abiertas, la instalación no configura señal y la
+  interfaz sigue preguntando el contador cada tanto. El contrato es el mismo.
+
 ### Los errores
 
 ```json
@@ -1049,13 +1111,14 @@ casos.
 | `email-mensaje` | el mensaje por omisión | `notification`, `expect` |
 | `email-direcciones` | validez de una dirección | `address`, `valid` |
 | `http` | la bandeja por HTTP | secuencia de pasos (ver abajo) |
+| `senal` | la señal de cambios | secuencia de pasos (ver abajo) |
 | `registro` | el registro de entregas sobre un almacén | secuencia de pasos (ver abajo) |
 
 Los vectores de `canales`, `matriz`, `preferencias` y `catalogo` llevan la `policy` una vez por
 archivo; los de `aviso` y `aviso-canal` llevan además el `catalog`.
 
-Los vectores de `bandeja`, `preferencias-guardadas`, `silencio-guardado`, `registro`, `recorrido` y
-`http` no tienen `cases` sino `steps`: una secuencia
+Los vectores de `bandeja`, `preferencias-guardadas`, `silencio-guardado`, `registro`, `senal`,
+`recorrido` y `http` no tienen `cases` sino `steps`: una secuencia
 que se corre en orden sobre un almacén vacío. Cada paso tiene `op`, sus argumentos y `expect`,
 que es lo que la operación devuelve, o `{"error": motivo}` cuando la rechaza.
 
@@ -1065,6 +1128,9 @@ que es lo que la operación devuelve, o `{"error": motivo}` cuando la rechaza.
 - En `preferencias-guardadas`, `op` es `save` (devuelve nulo; un cambio con `enabled: null` borra
   la celda) o `get`.
 - En `silencio-guardado`, `op` es `set` (devuelve nulo) o `get` (devuelve el horario o nulo).
+- En `senal`, `op` es `subscribe` (con `listener`, un nombre, y `recipient_id`), `unsubscribe`
+  (con `listener`) o `publish` (con `recipient_id`); el `expect` de `publish` son los oyentes a los
+  que les llegó, en el orden en que se suscribieron, y el de los otros dos es nulo.
 - En `registro`, `op` es `save` (con `entry`, devuelve nulo), `list` (con `notification_id`) o
   `due` (con `now_ms`, `limit` y `claim_until_ms`). Las fechas de una entrada van en
   milisegundos: `last_attempt_at_ms` y `next_attempt_at_ms`.
@@ -1099,7 +1165,12 @@ que es lo que la operación devuelve, o `{"error": motivo}` cuando la rechaza.
   que devuelve `resolve_recipient`, o null), `method`, `path` (relativo al prefijo, ya
   codificado), `query` (una lista de pares, en orden), y `body` (JSON) o `raw_body` (texto tal
   cual). `at_ms` es la hora del servidor en ese pedido. `expect` es null si el adaptador no lo
-  atiende, o `status` y `body`; en los errores se comparan `code`, `category` y `channel`.
+  atiende, o `status` y `body`; en los errores se comparan `code`, `category` y `channel`. El
+  vector puede traer `retry_ms` y entonces el adaptador tiene señal (en memoria) y esa opción. Un
+  pedido a `/events` que abre el flujo se compara con `status`, `headers` (las tres de arriba) y
+  `events`: lo que llegó hasta el primer evento, como una lista de `{"field", "value"}`
+  (`retry`, `event`, `data`), sin los comentarios. Después de ese primer evento el corredor cierra
+  la conexión.
 
 `python3 tools/gen_vectors.py` los regenera; con `--check` falla si los archivos del repo no
 coinciden con lo generado.

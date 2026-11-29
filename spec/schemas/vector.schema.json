@@ -37,7 +37,8 @@
         "silencio-guardado",
         "http",
         "registro",
-        "aviso-canal"
+        "aviso-canal",
+        "senal"
       ]
     },
     "policy": {
@@ -91,6 +92,11 @@
         }
       },
       "description": "La función de idiomas del recorrido: de cada recipient_id a su lista de idiomas."
+    },
+    "retry_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "En los vectores http: el adaptador tiene señal y manda `retry` con este valor."
     }
   },
   "allOf": [
@@ -2296,6 +2302,49 @@
                                 "type": "object"
                               }
                             }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "status",
+                              "headers",
+                              "events"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "status": {
+                                "const": 200
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "events": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "field",
+                                    "value"
+                                  ],
+                                  "properties": {
+                                    "field": {
+                                      "enum": [
+                                        "retry",
+                                        "event",
+                                        "data"
+                                      ]
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
                           }
                         ]
                       }
@@ -2493,6 +2542,115 @@
                   }
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "senal"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "steps"
+        ],
+        "not": {
+          "required": [
+            "cases"
+          ]
+        },
+        "properties": {
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "note",
+                "op",
+                "expect"
+              ],
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "op": {
+                  "enum": [
+                    "subscribe",
+                    "unsubscribe",
+                    "publish"
+                  ]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "subscribe"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "listener",
+                      "recipient_id"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "unsubscribe"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "listener"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "publish"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "recipient_id"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }

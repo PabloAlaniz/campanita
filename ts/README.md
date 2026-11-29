@@ -666,6 +666,36 @@ app.all('/api/avisos/*', async (c) => (await inbox(c.req.raw)) ?? c.notFound());
   necesita que el ámbito sea uno de los de la persona, revisalo antes de llamar al adaptador.
 - El contrato no autentica ni limita el ritmo de pedidos: eso va en tu router.
 
+#### Al instante
+
+Con una **señal**, el adaptador sirve además `GET /events`, un flujo de Server-Sent Events con el
+contador: la interfaz se entera apenas llega un aviso o se marca uno como leído en otra pestaña,
+sin preguntar cada tanto.
+
+```ts
+import { fromPgClient, MemorySignal, PostgresSignal } from 'campanita';
+
+const signal = new MemorySignal(); // un solo proceso
+// Varios procesos con una base compartida: LISTEN/NOTIFY, con un cliente propio para escuchar.
+const listener = new pg.Client({ connectionString });
+await listener.connect();
+const shared = new PostgresSignal({ listen: fromPgClient(listener), db: pool });
+await shared.start(); // con postgres.js: `fromPostgresJsListen(sql)`
+
+const notifier = new Notifier({ ..., signal }); // cada aviso nuevo avisa
+const inbox = createInboxHandler({ ..., signal, retryMs: 5_000, keepaliveMs: 25_000 });
+```
+
+- **El flujo manda el estado, no lo que pasó**: el contador al abrir y cada vez que cambia. Al
+  reconectar no hay nada que reenviar.
+- `retryMs` le dice al navegador cuánto esperar para reconectar; `keepaliveMs`, cada cuánto
+  mandar un comentario para que un proxy no corte la conexión. Los dos son opcionales y sin valor
+  por defecto.
+- Marcar como leído y borrar por HTTP publican en la señal. Lo que vence no publica: se nota la
+  próxima vez que se cuenta.
+- En Workers con D1 no hay una señal entre isolates: ahí la interfaz sigue preguntando el
+  contador.
+
 ### En la interfaz: `campanita/client` y `campanita/react`
 
 ```ts
@@ -702,6 +732,19 @@ function Campana({ inbox }: { inbox: InboxStore }) {
     </Menu>
   );
 }
+```
+
+Con `live: true`, el store escucha `/events` en lugar de preguntar, y si el flujo se cierra vuelve
+a preguntar cada `pollMs`. Mientras pregunta, no lo hace con la pestaña oculta (y pregunta al
+volver), y si el servidor falla espera cada vez el doble, hasta `maxPollMs`:
+
+```ts
+const inbox = createInboxStore(client, {
+  live: true,
+  eventSource: (url) => new EventSource(url, { withCredentials: true }), // cookies a otro origen
+  pollMs: 30_000,
+  maxPollMs: 300_000,
+});
 ```
 
 React es una dependencia opcional: sólo la necesita `campanita/react`. El cliente y el store no
