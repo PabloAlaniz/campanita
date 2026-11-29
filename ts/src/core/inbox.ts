@@ -6,6 +6,13 @@ export interface Notification extends Draft {
   readonly id: string;
   readonly createdAt: Date;
   readonly readAt: Date | null;
+  /** Cuándo vence. `null` (o ausente): no vence. Lo vencido no se lista ni se cuenta. */
+  readonly expiresAt?: Date | null;
+}
+
+/** ¿Está vencido en `now`? Sin `now`, nunca. */
+export function isExpired(item: { readonly expiresAt?: Date | null }, now: Date | null | undefined): boolean {
+  return now != null && item.expiresAt != null && item.expiresAt.getTime() <= now.getTime();
 }
 
 export interface AddResult {
@@ -29,6 +36,8 @@ export interface FeedQuery {
   readonly category?: string | null;
   /** Con ámbito: lo de ese ámbito y lo que no tiene ámbito. Sin ámbito: todo. */
   readonly scope?: string | null;
+  /** Con un instante, lo vencido en ese instante no entra. Sin él, entra todo. */
+  readonly now?: Date | null;
 }
 
 export interface FeedPage {

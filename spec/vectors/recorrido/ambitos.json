@@ -131,7 +131,9 @@
      },
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],
@@ -176,7 +178,9 @@
      },
      "scope": "x",
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 2000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],
@@ -215,7 +219,9 @@
      },
      "scope": "y",
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 3000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],

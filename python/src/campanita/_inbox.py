@@ -41,9 +41,19 @@ class Notification:
     dedupe_key: str | None
     created_at: datetime
     read_at: datetime | None = None
+    #: Cuándo vence. `None`: no vence. Lo vencido no se lista ni se cuenta.
+    expires_at: datetime | None = None
+    #: El idioma en que se redactó, o `None` si el tipo no es traducido.
+    locale: str | None = None
+
+    def expired(self, now: datetime | None) -> bool:
+        """¿Está vencido en `now`? Sin `now`, nunca."""
+        return now is not None and self.expires_at is not None and to_ms(self.expires_at) <= to_ms(now)
 
     @classmethod
-    def from_draft(cls, draft: Draft, *, id: str, created_at: datetime) -> Notification:
+    def from_draft(
+        cls, draft: Draft, *, id: str, created_at: datetime, expires_at: datetime | None = None
+    ) -> Notification:
         return cls(
             id=id,
             recipient_id=draft.recipient_id,
@@ -55,7 +65,9 @@ class Notification:
             payload=draft.payload,
             scope=draft.scope,
             dedupe_key=draft.dedupe_key,
+            locale=draft.locale,
             created_at=from_ms(to_ms(created_at)),
+            expires_at=None if expires_at is None else from_ms(to_ms(expires_at)),
         )
 
 
@@ -80,6 +92,8 @@ class FeedQuery:
     category: str | None = None
     #: Con ámbito: lo de ese ámbito y lo que no tiene ámbito. Sin ámbito: todo.
     scope: str | None = None
+    #: Con un instante, lo vencido en ese instante no entra. Sin él, entra todo.
+    now: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

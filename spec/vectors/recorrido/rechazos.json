@@ -148,7 +148,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 4000,
+     "expires_at_ms": null,
      "read_at_ms": null
     },
     "copies": [],

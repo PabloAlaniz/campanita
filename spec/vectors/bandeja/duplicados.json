@@ -15,7 +15,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": "k1"
+    "dedupe_key": "k1",
+    "locale": null
    },
    "id": "n1",
    "at_ms": 1000,
@@ -32,7 +33,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": "k1",
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -49,7 +52,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": "k1"
+    "dedupe_key": "k1",
+    "locale": null
    },
    "id": "n2",
    "at_ms": 2000,
@@ -66,7 +70,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": "k1",
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -91,7 +97,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": "k1",
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      }
     ],
@@ -110,7 +118,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": "k1"
+    "dedupe_key": "k1",
+    "locale": null
    },
    "id": "n3",
    "at_ms": 3000,
@@ -127,7 +136,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": "k1",
+     "locale": null,
      "created_at_ms": 3000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -144,7 +155,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": "k2"
+    "dedupe_key": "k2",
+    "locale": null
    },
    "id": "n4",
    "at_ms": 4000,
@@ -161,7 +173,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": "k2",
+     "locale": null,
      "created_at_ms": 4000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -178,7 +192,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "n5",
    "at_ms": 5000,
@@ -195,7 +210,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 5000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -212,7 +229,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "n6",
    "at_ms": 6000,
@@ -229,7 +247,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 6000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -254,7 +274,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": "k1"
+    "dedupe_key": "k1",
+    "locale": null
    },
    "id": "n7",
    "at_ms": 8000,
@@ -271,7 +292,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": "k1",
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": 7000
     }
    }
@@ -288,7 +311,8 @@
     "action_url": null,
     "payload": {},
     "scope": "org-1",
-    "dedupe_key": "k1"
+    "dedupe_key": "k1",
+    "locale": null
    },
    "id": "n8",
    "at_ms": 9000,
@@ -305,7 +329,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": "k1",
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": 7000
     }
    }
@@ -322,7 +348,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "n4",
    "at_ms": 10000,
@@ -342,7 +369,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": "k2"
+    "dedupe_key": "k2",
+    "locale": null
    },
    "id": "n4",
    "at_ms": 11000,
@@ -359,7 +387,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": "k2",
+     "locale": null,
      "created_at_ms": 4000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -384,7 +414,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 6000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -398,7 +430,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 5000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -412,7 +446,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": "k2",
+      "locale": null,
       "created_at_ms": 4000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -426,7 +462,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": "k1",
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": 7000
      }
     ],

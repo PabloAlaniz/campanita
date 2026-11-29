@@ -91,9 +91,11 @@ def matrix_for(policy, overrides, available) -> dict:
     tabla = table(policy)
     out: dict = {}
     for (category, channel), (_, locked) in tabla.items():
+        bloqueada = locked or (channel != INBOX and channel not in available)
         out.setdefault(category, {})[channel] = {
             "enabled": wanted(tabla, overrides, category, channel),
-            "locked": locked or (channel != INBOX and channel not in available),
+            "locked": bloqueada,
+            "overridden": channel in overrides.get(category, {}) and not bloqueada,
         }
     return out
 
@@ -111,7 +113,7 @@ def patch_result(policy, patch, available) -> dict:
             value = patch[category][channel]
             if (category, channel) not in tabla:
                 reason = "unknown_channel"
-            elif type(value) is not bool:
+            elif type(value) is not bool and value is not None:
                 reason = "invalid_value"
             elif tabla[(category, channel)][1]:
                 reason = "locked"
@@ -189,6 +191,72 @@ def fill(template: object, payload: dict) -> str:
 
 
 AUDIENCIAS = ("person", "group")
+TTL_MAX = 2**31 - 1
+LOCALE = re.compile(r"[A-Za-z0-9-]{1,35}")
+
+
+def textos(entry: dict) -> list[tuple[object, bool]]:
+    """Los textos de una entrada, cada uno con si es un título (no puede quedar vacío)."""
+    out: list[tuple[object, bool]] = [(entry["title"], True)]
+    if "body" in entry:
+        out.append((entry["body"], False))
+    for variant in (entry.get("channels") or {}).values():
+        if type(variant) is dict:
+            if "title" in variant:
+                out.append((variant["title"], True))
+            if "body" in variant:
+                out.append((variant["body"], False))
+    return out
+
+
+def texto_valido(text: object, title: bool) -> bool:
+    try:
+        parts = pieces(text)
+    except Fallo:
+        return False
+    return bool(parts) or not title
+
+
+def entrada_valida(entry: dict, policy: dict) -> bool:
+    """Idiomas y canales de una entrada (lo demás lo revisa `is_valid_catalog`)."""
+    channels = entry.get("channels")
+    if "channels" in entry:
+        if type(channels) is not dict:
+            return False
+        cells = policy[entry["category"]]
+        for channel, variant in channels.items():
+            if channel == INBOX or channel not in cells:
+                return False
+            if type(variant) is not dict or not variant or set(variant) - {"title", "body"}:
+                return False
+    todos = textos(entry)
+    traducida = any(type(text) is dict for text, _ in todos)
+    if not traducida:
+        return "default_locale" not in entry and all(texto_valido(t, title) for t, title in todos)
+    default = entry.get("default_locale")
+    if type(default) is not str or not LOCALE.fullmatch(default):
+        return False
+    idiomas = None
+    for text, title in todos:
+        if type(text) is not dict:
+            return False
+        if idiomas is None:
+            idiomas = set(text)
+        if set(text) != idiomas or not all(type(k) is str and LOCALE.fullmatch(k) for k in text):
+            return False
+        if not all(texto_valido(t, title) for t in text.values()):
+            return False
+    return default in (idiomas or set())
+
+
+def elegir_idioma(entry: dict, locales: list[str]) -> str | None:
+    if type(entry["title"]) is not dict:
+        return None
+    return next((x for x in locales if x in entry["title"]), entry["default_locale"])
+
+
+def en_idioma(text: object, locale: str | None) -> str:
+    return text[locale] if type(text) is dict else text  # type: ignore[index]
 
 
 def is_valid_catalog(catalog: object, policy: dict) -> bool:
@@ -197,30 +265,30 @@ def is_valid_catalog(catalog: object, policy: dict) -> bool:
     for type_id, entry in catalog.items():
         if len(type_id) > 128 or not TYPE_ID.fullmatch(type_id) or type(entry) is not dict:
             return False
-        if set(entry) - {"category", "title", "body", "audience"} or not {"category", "title"} <= set(entry):
+        claves = {"category", "title", "body", "audience", "ttl_seconds", "default_locale", "channels"}
+        if set(entry) - claves or not {"category", "title"} <= set(entry):
             return False
         if "audience" in entry and entry["audience"] not in AUDIENCIAS:
             return False
+        if "ttl_seconds" in entry and not (
+            type(entry["ttl_seconds"]) is int and 1 <= entry["ttl_seconds"] <= TTL_MAX
+        ):
+            return False
         if type(entry["category"]) is not str or entry["category"] not in policy:
             return False
-        try:
-            if not pieces(entry["title"]):
-                return False
-            if "body" in entry:
-                pieces(entry["body"])
-        except Fallo:
+        if not entrada_valida(entry, policy):
             return False
     return True
 
 
-def draft_result(catalog: dict, event: dict) -> dict:
+def draft_result(catalog: dict, event: dict, locales: list[str] | None = None) -> dict:
     try:
-        return {"ok": True, "draft": build_draft(catalog, event)}
+        return {"ok": True, "draft": build_draft(catalog, event, locales or [])}
     except Fallo as fallo:
         return {"ok": False, "error": {"reason": fallo.reason, "detail": fallo.detail}}
 
 
-def build_draft(catalog: dict, event: dict) -> dict:
+def build_draft(catalog: dict, event: dict, locales: list[str] | None = None) -> dict:
     type_id = event.get("type")
     if type(type_id) is not str or type_id not in catalog:
         raise Fallo("unknown_type", type_id if type(type_id) is str else None)
@@ -239,20 +307,51 @@ def build_draft(catalog: dict, event: dict) -> dict:
         raise Fallo("invalid_field", extra[0])
 
     payload = event.get("payload", {})
-    title = fill(entry["title"], payload)
+    locale = elegir_idioma(entry, locales or [])
+    title = fill(en_idioma(entry["title"], locale), payload)
     if not title.strip(BLANCOS):
         raise Fallo("empty_title")
+    body = fill(en_idioma(entry["body"], locale), payload) if "body" in entry else None
+    # Los textos de cada canal sólo se revisan: no se guardan.
+    for channel in sorted(entry.get("channels") or {}):
+        variant = entry["channels"][channel]
+        for key in ("title", "body"):
+            if key in variant:
+                fill(en_idioma(variant[key], locale), payload)
     return {
         "recipient_id": event["recipient_id"],
         "type": type_id,
         "category": entry["category"],
         "title": title,
-        "body": fill(entry["body"], payload) if "body" in entry else None,
+        "body": body,
         "action_url": event.get("action_url"),
         "payload": payload,
         "scope": event.get("scope"),
         "dedupe_key": event.get("dedupe_key"),
+        "locale": locale,
     }
+
+
+def render_for_channel(catalog: dict, notification: dict, channel: str) -> dict:
+    own = {"title": notification["title"], "body": notification["body"]}
+    entry = catalog.get(notification["type"])
+    variant = None if entry is None else (entry.get("channels") or {}).get(channel)
+    if variant is None:
+        return own
+    locale = None
+    if type(entry["title"]) is dict:
+        locale = (
+            notification["locale"] if notification["locale"] in entry["title"] else entry["default_locale"]
+        )
+    try:
+        return {
+            key: fill(en_idioma(variant[key], locale), notification["payload"])
+            if key in variant
+            else own[key]
+            for key in ("title", "body")
+        }
+    except Fallo:
+        return own
 
 
 # ---------------------------------------------------------------------------
@@ -712,7 +811,18 @@ def preferencias_validacion() -> dict:
         ("canal desconocido, aunque esté disponible", {"activity": {"sms": True}}, [*ambos, "sms"]),
         ("el valor no es un booleano: texto", {"activity": {"email": "true"}}, ambos),
         ("el valor no es un booleano: número", {"activity": {"email": 1}}, ambos),
-        ("el valor no es un booleano: nulo", {"activity": {"email": None}}, ambos),
+        ("`null` restablece la celda: el cambio lleva `enabled: null`", {"activity": {"email": None}}, ambos),
+        (
+            "restablecer y cambiar en un mismo pedido",
+            {"activity": {"email": None, "push": False}, "digest": {"email": None}},
+            ambos,
+        ),
+        ("restablecer una celda bloqueada da `locked`", {"security": {"email": None}}, ambos),
+        ("restablecer `inapp` da `locked`", {"activity": {"inapp": None}}, ambos),
+        ("restablecer un canal no disponible da `unavailable`", {"activity": {"push": None}}, ["email"]),
+        ("restablecer un canal que la categoría no tiene", {"activity": {"sms": None}}, ambos),
+        ("restablecer en una categoría desconocida", {"marketing": {"email": None}}, ambos),
+        ("el valor no es un booleano: lista", {"activity": {"email": []}}, ambos),
         ("valor inválido sobre celda bloqueada: gana `invalid_value`", {"security": {"email": "no"}}, ambos),
         (
             "valor inválido sobre canal desconocido: gana `unknown_channel`",
@@ -844,6 +954,132 @@ def plantilla_render() -> dict:
     return vector("plantilla/render", "plantilla", cases)
 
 
+CATALOGO_IDIOMAS = {
+    "comments.new": {
+        "category": "activity",
+        "title": {"es": "{author} comentó", "en": "{author} commented", "pt-BR": "{author} comentou"},
+        "body": {"es": "«{excerpt}»", "en": "“{excerpt}”", "pt-BR": "“{excerpt}”"},
+        "default_locale": "es",
+        "channels": {
+            "push": {
+                "title": {
+                    "es": "Comentario de {author}",
+                    "en": "Comment from {author}",
+                    "pt-BR": "Comentário",
+                }
+            },
+            "email": {
+                "title": {
+                    "es": "{author} comentó en {document}",
+                    "en": "{author} commented on {document}",
+                    "pt-BR": "{author} comentou em {document}",
+                },
+                "body": {
+                    "es": "Abrí {document} para responder.",
+                    "en": "Open {document} to reply.",
+                    "pt-BR": "Abra {document} para responder.",
+                },
+            },
+        },
+    },
+    "login.new": {
+        "category": "security",
+        "title": "Nuevo inicio de sesión desde {device}",
+        "channels": {"push": {"body": "Si no fuiste vos, cambiá la contraseña."}},
+    },
+}
+
+
+def aviso_idiomas() -> dict:
+    comment = {
+        "type": "comments.new",
+        "recipient_id": "ana",
+        "payload": {"author": "Beto", "excerpt": "Hola", "document": "Presupuesto"},
+    }
+    login = {"type": "login.new", "recipient_id": "ana", "payload": {"device": "Firefox"}}
+    casos = [
+        ("sin idiomas: el de la entrada por defecto", comment, []),
+        ("el primer idioma que la entrada tiene", comment, ["en"]),
+        ("en orden de preferencia", comment, ["fr", "pt-BR", "en"]),
+        ("ninguno de los pedidos: el de la entrada por defecto", comment, ["fr", "de"]),
+        ("se compara exacto: `es-AR` no es `es`", comment, ["es-AR", "en"]),
+        ("se compara exacto: `EN` no es `en`", comment, ["EN"]),
+        ("una entrada sin traducir no tiene idioma", login, ["en"]),
+        (
+            "a un canal le falta una variable: se rechaza al armar",
+            {**comment, "payload": {"author": "Beto", "excerpt": "Hola"}},
+            ["en"],
+        ),
+        (
+            "el título se revisa antes que los canales",
+            {**comment, "payload": {"excerpt": "Hola"}},
+            [],
+        ),
+    ]
+    assert is_valid_catalog(CATALOGO_IDIOMAS, EJEMPLO)
+    cases = [
+        {
+            "note": note,
+            "event": event,
+            "locales": locales,
+            "expect": draft_result(CATALOGO_IDIOMAS, event, locales),
+        }
+        for note, event, locales in casos
+    ]
+    data = vector("aviso/idiomas", "aviso", cases, EJEMPLO)
+    return {**{k: v for k, v in data.items() if k != "cases"}, "catalog": CATALOGO_IDIOMAS, "cases": cases}
+
+
+def aviso_canal() -> dict:
+    payload = {"author": "Beto", "excerpt": "Hola", "document": "Presupuesto"}
+
+    def guardado(type_id: str, locale: str | None, title: str, body: str | None, data: dict) -> dict:
+        return {**aviso(title=title, body=body, payload=data, locale=locale), "type": type_id, "id": "n1"}
+
+    en = guardado("comments.new", "en", "Beto commented", "“Hola”", payload)
+    casos = [
+        ("un canal con título y cuerpo propios, en el idioma del aviso", en, "email"),
+        ("un canal sólo con título: el cuerpo es el de la bandeja", en, "push"),
+        ("un canal sin variante: el texto de la bandeja", en, "sms"),
+        (
+            "un idioma que la entrada ya no tiene: el de la entrada por defecto",
+            guardado("comments.new", "fr", "Beto a commenté", None, payload),
+            "email",
+        ),
+        (
+            "un aviso sin idioma de una entrada que ahora es traducida: el de la entrada por defecto",
+            guardado("comments.new", None, "Beto comentó", None, payload),
+            "push",
+        ),
+        (
+            "sin traducir: sólo el cuerpo propio",
+            guardado("login.new", None, "Nuevo inicio de sesión desde Firefox", None, {"device": "Firefox"}),
+            "push",
+        ),
+        (
+            "si no se puede redactar con el payload guardado, el texto de la bandeja",
+            guardado("comments.new", "en", "Beto commented", None, {"author": "Beto"}),
+            "email",
+        ),
+        (
+            "un tipo que ya no está en el catálogo: el texto de la bandeja",
+            guardado("viejo", None, "Algo", "Cuerpo", {}),
+            "email",
+        ),
+    ]
+    cases = [
+        {
+            "note": note,
+            "notification": n,
+            "channel": channel,
+            "expect": render_for_channel(CATALOGO_IDIOMAS, n, channel),
+        }
+        for note, n, channel in casos
+    ]
+    data = vector("aviso-canal/textos", "aviso-canal", cases, EJEMPLO)
+    return {**{k: v for k, v in data.items() if k != "cases"}, "catalog": CATALOGO_IDIOMAS, "cases": cases}
+
+
 def catalogo_validacion() -> dict:
     ok = {"category": "activity", "title": "Hola"}
     casos = [
@@ -895,6 +1131,99 @@ def catalogo_validacion() -> dict:
         ("audiencia vacía", {"a": {**ok, "audience": ""}}, False),
         ("la audiencia es nula", {"a": {**ok, "audience": None}}, False),
         ("la audiencia no es texto", {"a": {**ok, "audience": ["group"]}}, False),
+        ("con vencimiento", {"a": {**ok, "ttl_seconds": 86400}}, True),
+        ("vencimiento de un segundo", {"a": {**ok, "ttl_seconds": 1}}, True),
+        ("vencimiento máximo", {"a": {**ok, "ttl_seconds": 2147483647}}, True),
+        ("vencimiento cero", {"a": {**ok, "ttl_seconds": 0}}, False),
+        ("vencimiento negativo", {"a": {**ok, "ttl_seconds": -1}}, False),
+        ("vencimiento más allá del máximo", {"a": {**ok, "ttl_seconds": 2147483648}}, False),
+        ("vencimiento con decimales", {"a": {**ok, "ttl_seconds": 1.5}}, False),
+        ("vencimiento como texto", {"a": {**ok, "ttl_seconds": "86400"}}, False),
+        ("vencimiento booleano", {"a": {**ok, "ttl_seconds": True}}, False),
+        ("vencimiento nulo", {"a": {**ok, "ttl_seconds": None}}, False),
+        ("el catálogo con idiomas y canales", CATALOGO_IDIOMAS, True),
+        (
+            "título traducido",
+            {"a": {**ok, "title": {"es": "Hola", "en": "Hi"}, "default_locale": "es"}},
+            True,
+        ),
+        (
+            "título y cuerpo traducidos a los mismos idiomas",
+            {"a": {**ok, "title": {"es": "Hola"}, "body": {"es": ""}, "default_locale": "es"}},
+            True,
+        ),
+        ("traducido sin default_locale", {"a": {**ok, "title": {"es": "Hola"}}}, False),
+        ("default_locale que no está", {"a": {**ok, "title": {"es": "Hola"}, "default_locale": "en"}}, False),
+        ("default_locale sin traducir", {"a": {**ok, "default_locale": "es"}}, False),
+        (
+            "título y cuerpo con idiomas distintos",
+            {"a": {**ok, "title": {"es": "Hola", "en": "Hi"}, "body": {"es": "x"}, "default_locale": "es"}},
+            False,
+        ),
+        (
+            "un texto traducido y otro no",
+            {"a": {**ok, "title": {"es": "Hola"}, "body": "x", "default_locale": "es"}},
+            False,
+        ),
+        ("idioma con espacio", {"a": {**ok, "title": {"es AR": "Hola"}, "default_locale": "es AR"}}, False),
+        ("idioma vacío", {"a": {**ok, "title": {"": "Hola"}, "default_locale": ""}}, False),
+        (
+            "idioma de 36 caracteres",
+            {"a": {**ok, "title": {"a" * 36: "Hola"}, "default_locale": "a" * 36}},
+            False,
+        ),
+        (
+            "idioma con guion bajo",
+            {"a": {**ok, "title": {"es_AR": "Hola"}, "default_locale": "es_AR"}},
+            False,
+        ),
+        ("título traducido vacío", {"a": {**ok, "title": {"es": ""}, "default_locale": "es"}}, False),
+        ("título traducido sin idiomas", {"a": {**ok, "title": {}, "default_locale": "es"}}, False),
+        (
+            "plantilla traducida inválida",
+            {"a": {**ok, "title": {"es": "Hola {"}, "default_locale": "es"}},
+            False,
+        ),
+        ("default_locale no es texto", {"a": {**ok, "title": {"es": "Hola"}, "default_locale": 1}}, False),
+        ("un canal con título propio", {"a": {**ok, "channels": {"email": {"title": "Hola"}}}}, True),
+        ("un canal con cuerpo propio", {"a": {**ok, "channels": {"push": {"body": "Chau"}}}}, True),
+        ("canal que la categoría no tiene", {"a": {**ok, "channels": {"sms": {"title": "Hola"}}}}, False),
+        ("`inapp` no es un canal de entrega", {"a": {**ok, "channels": {"inapp": {"title": "Hola"}}}}, False),
+        ("variante vacía", {"a": {**ok, "channels": {"email": {}}}}, False),
+        ("variante con otra clave", {"a": {**ok, "channels": {"email": {"subject": "Hola"}}}}, False),
+        ("variante que no es un objeto", {"a": {**ok, "channels": {"email": "Hola"}}}, False),
+        ("channels que no es un objeto", {"a": {**ok, "channels": ["email"]}}, False),
+        ("título de canal vacío", {"a": {**ok, "channels": {"email": {"title": ""}}}}, False),
+        ("cuerpo de canal vacío", {"a": {**ok, "channels": {"email": {"body": ""}}}}, True),
+        (
+            "variante traducida en una entrada sin traducir",
+            {"a": {**ok, "channels": {"email": {"title": {"es": "Hola"}}}}},
+            False,
+        ),
+        (
+            "variante con idiomas distintos de la entrada",
+            {
+                "a": {
+                    **ok,
+                    "title": {"es": "Hola", "en": "Hi"},
+                    "default_locale": "es",
+                    "channels": {"email": {"title": {"es": "Hola"}}},
+                }
+            },
+            False,
+        ),
+        (
+            "variante sin traducir en una entrada traducida",
+            {
+                "a": {
+                    **ok,
+                    "title": {"es": "Hola"},
+                    "default_locale": "es",
+                    "channels": {"email": {"title": "Hola"}},
+                }
+            },
+            False,
+        ),
     ]
     cases = []
     for note, catalog, valid in casos:
@@ -994,29 +1323,35 @@ class Modelo:
     def __init__(self) -> None:
         self.rows: list[dict] = []
 
-    def add(self, draft: dict, new_id: str, at_ms: int) -> dict:
+    def add(self, draft: dict, new_id: str, at_ms: int, expires_ms: int | None = None) -> dict:
         if draft["dedupe_key"] is not None:
             for row in self.rows:
                 if row["recipient_id"] == draft["recipient_id"] and row["dedupe_key"] == draft["dedupe_key"]:
                     return {"created": False, "notification": dict(row)}
         if any(row["id"] == new_id for row in self.rows):
             return {"error": "duplicate_id"}
-        row = {"id": new_id, **draft, "created_at_ms": at_ms, "read_at_ms": None}
+        row = {"id": new_id, **draft, "created_at_ms": at_ms, "expires_at_ms": expires_ms, "read_at_ms": None}
         self.rows.append(row)
         return {"created": True, "notification": dict(row)}
 
-    def _visible(self, recipient_id: str, scope: str | None) -> list[dict]:
+    @staticmethod
+    def vencido(row: dict, now_ms: int | None) -> bool:
+        return now_ms is not None and row["expires_at_ms"] is not None and row["expires_at_ms"] <= now_ms
+
+    def _visible(self, recipient_id: str, scope: str | None, now_ms: int | None = None) -> list[dict]:
         return [
             row
             for row in self.rows
-            if row["recipient_id"] == recipient_id and (scope is None or row["scope"] in (None, scope))
+            if row["recipient_id"] == recipient_id
+            and (scope is None or row["scope"] in (None, scope))
+            and not self.vencido(row, now_ms)
         ]
 
     def list(self, query: dict) -> dict:
         limit = query["limit"]
         if type(limit) is not int or limit < 1:
             return {"error": "invalid_limit"}
-        rows = self._visible(query["recipient_id"], query.get("scope"))
+        rows = self._visible(query["recipient_id"], query.get("scope"), query.get("now_ms"))
         if query.get("unread_only"):
             rows = [row for row in rows if row["read_at_ms"] is None]
         if query.get("category") is not None:
@@ -1035,10 +1370,12 @@ class Modelo:
             else {"created_at_ms": last["created_at_ms"], "id": last["id"]},
         }
 
-    def count_unread(self, recipient_id: str, scope: str | None, cap: object) -> object:
+    def count_unread(
+        self, recipient_id: str, scope: str | None, cap: object, now_ms: int | None = None
+    ) -> object:
         if cap is not None and (type(cap) is not int or cap < 1):
             return {"error": "invalid_cap"}
-        total = sum(1 for row in self._visible(recipient_id, scope) if row["read_at_ms"] is None)
+        total = sum(1 for row in self._visible(recipient_id, scope, now_ms) if row["read_at_ms"] is None)
         return total if cap is None else min(total, cap)
 
     def mark_read(self, notification_id: str, recipient_id: str, at_ms: int) -> bool:
@@ -1047,6 +1384,7 @@ class Modelo:
                 row["id"] == notification_id
                 and row["recipient_id"] == recipient_id
                 and row["read_at_ms"] is None
+                and not self.vencido(row, at_ms)
             ):
                 row["read_at_ms"] = at_ms
                 return True
@@ -1054,12 +1392,36 @@ class Modelo:
 
     def mark_all_read(self, recipient_id, before_ms, at_ms, scope, category) -> int:
         changed = 0
-        for row in self._visible(recipient_id, scope):
+        for row in self._visible(recipient_id, scope, at_ms):
             pendiente = row["read_at_ms"] is None and row["created_at_ms"] < before_ms
             if pendiente and category in (None, row["category"]):
                 row["read_at_ms"] = at_ms
                 changed += 1
         return changed
+
+    def get(self, notification_id: str, recipient_id: str) -> dict | None:
+        for row in self.rows:
+            if row["id"] == notification_id and row["recipient_id"] == recipient_id:
+                return row
+        return None
+
+    def delete(self, notification_id: str, recipient_id: str) -> bool:
+        for row in self.rows:
+            if row["id"] == notification_id and row["recipient_id"] == recipient_id:
+                self.rows.remove(row)
+                return True
+        return False
+
+    def purge(self, now_ms: int, limit: object) -> object:
+        if type(limit) is not int or limit < 1:
+            return {"error": "invalid_limit"}
+        vencidos = sorted(
+            (row for row in self.rows if self.vencido(row, now_ms)),
+            key=lambda row: (row["expires_at_ms"], row["id"]),
+        )[:limit]
+        for row in vencidos:
+            self.rows.remove(row)
+        return len(vencidos)
 
 
 def aviso(recipient="ana", category="activity", title="Aviso", **extra) -> dict:
@@ -1074,6 +1436,7 @@ def aviso(recipient="ana", category="activity", title="Aviso", **extra) -> dict:
         "payload": {},
         "scope": None,
         "dedupe_key": None,
+        "locale": None,
     }
     assert set(extra) <= set(base), extra
     return {**base, **extra}
@@ -1089,19 +1452,35 @@ class Guion:
         self.steps.append({"note": note, "op": op, **args, "expect": expect})
         return expect
 
-    def add(self, note, new_id, at_ms, **draft):
+    def add(self, note, new_id, at_ms, expires_ms=None, **draft):
         d = aviso(**draft)
-        return self._step(
-            note, "add", {"draft": d, "id": new_id, "at_ms": at_ms}, self.modelo.add(d, new_id, at_ms)
-        )
+        args = {"draft": d, "id": new_id, "at_ms": at_ms}
+        if expires_ms is not None:
+            args["expires_at_ms"] = expires_ms
+        return self._step(note, "add", args, self.modelo.add(d, new_id, at_ms, expires_ms))
 
     def list(self, note, **query):
         query.setdefault("recipient_id", "ana")
         return self._step(note, "list", {"query": query}, self.modelo.list(query))
 
-    def count(self, note, recipient="ana", scope=None, cap=None):
+    def count(self, note, recipient="ana", scope=None, cap=None, now_ms=None):
         args = {"recipient_id": recipient, "scope": scope, "cap": cap}
-        return self._step(note, "count_unread", args, self.modelo.count_unread(recipient, scope, cap))
+        if now_ms is not None:
+            args["now_ms"] = now_ms
+        return self._step(note, "count_unread", args, self.modelo.count_unread(recipient, scope, cap, now_ms))
+
+    def get(self, note, new_id, recipient="ana"):
+        args = {"id": new_id, "recipient_id": recipient}
+        row = self.modelo.get(new_id, recipient)
+        return self._step(note, "get", args, None if row is None else dict(row))
+
+    def delete(self, note, new_id, recipient="ana"):
+        args = {"id": new_id, "recipient_id": recipient}
+        return self._step(note, "delete", args, self.modelo.delete(new_id, recipient))
+
+    def purge(self, note, now_ms, limit):
+        args = {"now_ms": now_ms, "limit": limit}
+        return self._step(note, "purge", args, self.modelo.purge(now_ms, limit))
 
     def read(self, note, new_id, at_ms, recipient="ana"):
         args = {"id": new_id, "recipient_id": recipient, "at_ms": at_ms}
@@ -1367,6 +1746,86 @@ def bandeja_personas() -> dict:
     return vector("bandeja/personas", "bandeja", g.steps)
 
 
+def bandeja_vencimiento() -> dict:
+    g = Guion()
+    g.add("vence a los 10 segundos", "n1", 1000, expires_ms=11000)
+    g.add("no vence", "n2", 2000)
+    g.add("vence a los 5 segundos", "n3", 3000, expires_ms=8000, scope="acme")
+    g.add("otro que no vence, de otra persona", "b1", 4000, recipient="beto", expires_ms=5000)
+    assert ids(g.list("sin `now`, se ve todo", limit=10)) == ["n3", "n2", "n1"]
+    assert ids(g.list("antes de que venza nada", limit=10, now_ms=7999)) == ["n3", "n2", "n1"]
+    assert ids(g.list("vence justo en `expires_at`", limit=10, now_ms=8000)) == ["n2", "n1"]
+    assert ids(g.list("después de los dos", limit=10, now_ms=20000)) == ["n2"]
+    assert ids(g.list("con ámbito, también", limit=10, scope="acme", now_ms=9000)) == ["n2", "n1"]
+    assert ids(g.list("lo vencido no ocupa lugar en la página", limit=1, now_ms=9000))[0] == "n2"
+    assert g.count("sin `now`, se cuenta todo") == 3
+    assert g.count("con `now`, lo vencido no cuenta", now_ms=9000) == 2
+    assert g.count("con tope y `now`", cap=1, now_ms=20000) == 1
+    assert g.read("leer lo vencido en ese instante no hace nada", "n3", 9000) is False
+    assert g.read("leer antes de que venza, sí", "n1", 10999) is True
+    assert g.read_all("marcar todo no toca ni cuenta lo vencido", 99000, 9000) == 1
+    assert ids(g.list("n3 sigue sin leer, pero no se ve", limit=10, unread_only=True, now_ms=9000)) == []
+    assert ids(g.list("y sin `now` sigue ahí, sin leer", limit=10, unread_only=True)) == ["n3"]
+    again = g.add(
+        "la clave de un aviso vencido sigue valiendo", "n4", 30000, expires_ms=40000, dedupe_key="k"
+    )
+    assert again["created"]
+    dup = g.add("un repetido de uno vencido no crea otro", "n5", 50000, dedupe_key="k")
+    assert not dup["created"] and dup["notification"]["id"] == "n4"
+    return vector("bandeja/vencimiento", "bandeja", g.steps)
+
+
+def bandeja_leer_uno() -> dict:
+    g = Guion()
+    g.add("uno", "n1", 1000, expires_ms=2000)
+    g.add("de beto", "b1", 1000, recipient="beto")
+    assert g.get("se lee por id y persona", "n1")["id"] == "n1"
+    assert g.get("aunque esté vencido: no mira el vencimiento", "n1")["expires_at_ms"] == 2000
+    assert g.get("lo de otra persona no", "b1") is None
+    assert g.get("uno que no existe", "zz") is None
+    g.read("leído", "n1", 1500)
+    assert g.get("se ve con su lectura", "n1")["read_at_ms"] == 1500
+    g.delete("borrado", "n1")
+    assert g.get("ya no está", "n1") is None
+    return vector("bandeja/leer-uno", "bandeja", g.steps)
+
+
+def bandeja_idioma() -> dict:
+    g = Guion()
+    g.add("un aviso redactado en un idioma lo guarda", "n1", 1000, locale="pt-BR")
+    g.add("uno sin idioma", "n2", 2000)
+    assert [row["locale"] for row in g.list("se lee con su idioma", limit=10)["items"]] == [None, "pt-BR"]
+    assert g.get("y al leer uno", "n1")["locale"] == "pt-BR"
+    return vector("bandeja/idioma", "bandeja", g.steps)
+
+
+def bandeja_borrar() -> dict:
+    g = Guion()
+    g.add("uno", "n1", 1000, expires_ms=5000)
+    g.add("dos", "n2", 2000, expires_ms=5000)
+    g.add("tres", "n3", 3000, expires_ms=4000)
+    g.add("cuatro, no vence", "n4", 4000, dedupe_key="k")
+    g.add("de beto", "b1", 1000, recipient="beto", expires_ms=3000)
+    assert g.delete("beto no borra lo de ana", "n4", recipient="beto") is False
+    assert g.delete("uno que no existe", "zz") is False
+    assert g.delete("borrar uno", "n4") is True
+    assert g.delete("borrarlo de nuevo", "n4") is False
+    assert ids(g.list("ya no está", limit=10)) == ["n3", "n2", "n1"]
+    assert g.add("borrar libera la clave", "n5", 6000, dedupe_key="k")["created"]
+    assert g.add("y libera el id", "n4", 7000)["created"]
+    assert g.purge("el límite tiene que ser mayor que cero", 10000, 0) == {"error": "invalid_limit"}
+    assert g.purge("el límite no puede ser nulo", 10000, None) == {"error": "invalid_limit"}
+    assert g.purge("nada vencido todavía", 2999, 10) == 0
+    assert g.purge("purgar es de todas las personas", 3000, 10) == 1
+    assert ids(g.list("beto ya no tiene nada", limit=10, recipient_id="beto")) == []
+    assert g.purge("por tandas: primero lo que venció antes", 5000, 2) == 2
+    assert ids(g.list("queda el que venció después con id mayor", limit=10)) == ["n4", "n5", "n2"]
+    assert g.purge("la tanda siguiente", 5000, 2) == 1
+    assert g.purge("lo que no vence no se purga", 99999999, 10) == 0
+    assert ids(g.list("queda lo que no vence", limit=10)) == ["n4", "n5"]
+    return vector("bandeja/borrar", "bandeja", g.steps)
+
+
 # ---------------------------------------------------------------------------
 # Las preferencias guardadas: un diccionario plano por (persona, ámbito, celda).
 # ---------------------------------------------------------------------------
@@ -1377,9 +1836,14 @@ class Ajustes:
         self.cells: dict[tuple[str, str | None, str, str], bool] = {}
         self.steps: list[dict] = []
 
-    def save(self, note: str, changes: list[tuple[str, str, bool]], recipient="ana", scope=None) -> None:
+    def save(
+        self, note: str, changes: list[tuple[str, str, bool | None]], recipient="ana", scope=None
+    ) -> None:
         for category, channel, enabled in changes:
-            self.cells[(recipient, scope, category, channel)] = enabled
+            if enabled is None:
+                self.cells.pop((recipient, scope, category, channel), None)
+            else:
+                self.cells[(recipient, scope, category, channel)] = enabled
         wire = [{"category": c, "channel": ch, "enabled": e} for c, ch, e in changes]
         self.steps.append(
             {
@@ -1435,6 +1899,36 @@ def guardadas_basico() -> dict:
     return vector("preferencias-guardadas/basico", "preferencias-guardadas", g.steps)
 
 
+def guardadas_restablecer() -> dict:
+    g = Ajustes()
+    g.save("dos celdas", [("activity", "email", True), ("activity", "push", False)])
+    g.save("restablecer una: `null` la borra", [("activity", "email", None)])
+    assert g.get("queda sólo la otra") == {"activity": {"push": False}}
+    g.save("restablecer la última de una categoría", [("activity", "push", None)])
+    assert g.get("la categoría tampoco aparece") == {}
+    g.save("restablecer lo que no estaba no hace nada", [("digest", "email", None)])
+    assert g.get("sigue vacío") == {}
+    g.save(
+        "en un mismo pedido vale la última: guardar después de restablecer",
+        [("digest", "email", None), ("digest", "email", False)],
+    )
+    assert g.get("queda guardado") == {"digest": {"email": False}}
+    g.save(
+        "en un mismo pedido vale la última: restablecer después de guardar",
+        [("digest", "push", True), ("digest", "push", None)],
+    )
+    assert g.get("no queda") == {"digest": {"email": False}}
+    g.save("lo de un ámbito", [("digest", "email", True)], scope="x")
+    g.save("restablecer sin ámbito no toca el ámbito", [("digest", "email", None)])
+    assert g.get("sin ámbito, vacío") == {}
+    assert g.get("el ámbito sigue igual", scope="x") == {"digest": {"email": True}}
+    g.save("lo de otra persona", [("digest", "email", True)], recipient="beto")
+    g.save("restablecer en el ámbito no toca a otra persona", [("digest", "email", None)], scope="x")
+    assert g.get("el ámbito, vacío", scope="x") == {}
+    assert g.get("beto sigue igual", recipient="beto") == {"digest": {"email": True}}
+    return vector("preferencias-guardadas/restablecer", "preferencias-guardadas", g.steps)
+
+
 def guardadas_aislamiento() -> dict:
     g = Ajustes()
     g.save("ana, sin ámbito", [("activity", "email", True)])
@@ -1474,6 +1968,198 @@ def guardadas_aislamiento() -> dict:
     g.save("categoría `x y` con canal `z`", [("x y", "z", True), ("x", "y z", False)], recipient="dani")
     assert g.get("tampoco las celdas", recipient="dani") == {"x y": {"z": True}, "x": {"y z": False}}
     return vector("preferencias-guardadas/aislamiento", "preferencias-guardadas", g.steps)
+
+
+# ---------------------------------------------------------------------------
+# El registro de entregas: una entrada por (aviso, canal) y un reclamo aparte.
+# ---------------------------------------------------------------------------
+
+ENTRADA = (
+    "notification_id",
+    "recipient_id",
+    "channel",
+    "outcome",
+    "attempts",
+    "last_attempt_at_ms",
+    "next_attempt_at_ms",
+    "provider_message_id",
+    "error",
+)
+
+
+class Registro:
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, str], dict] = {}
+        self.claims: dict[tuple[str, str], int] = {}
+
+    def save(self, entry: dict) -> None:
+        assert tuple(entry) == ENTRADA, entry
+        key = (entry["notification_id"], entry["channel"])
+        self.rows[key] = dict(entry)
+        self.claims.pop(key, None)
+
+    def list(self, notification_id: str) -> list[dict]:
+        return [dict(self.rows[key]) for key in sorted(self.rows) if key[0] == notification_id]
+
+    def due(self, now_ms: int, limit: object, claim_until_ms: int) -> object:
+        if type(limit) is not int or limit < 1:
+            return {"error": "invalid_limit"}
+        tocan = sorted(
+            (
+                row
+                for key, row in self.rows.items()
+                if row["outcome"] == "failed"
+                and row["next_attempt_at_ms"] is not None
+                and row["next_attempt_at_ms"] <= now_ms
+                and self.claims.get(key, now_ms) <= now_ms
+            ),
+            key=lambda row: (row["next_attempt_at_ms"], row["notification_id"], row["channel"]),
+        )[:limit]
+        for row in tocan:
+            self.claims[(row["notification_id"], row["channel"])] = claim_until_ms
+        return [dict(row) for row in tocan]
+
+
+def entrada(
+    notification_id="n1", channel="email", outcome="failed", attempts=1, at=1000, next_at=None, **extra
+):
+    base = {
+        "notification_id": notification_id,
+        "recipient_id": extra.pop("recipient_id", "ana"),
+        "channel": channel,
+        "outcome": outcome,
+        "attempts": attempts,
+        "last_attempt_at_ms": at,
+        "next_attempt_at_ms": next_at,
+        "provider_message_id": extra.pop("provider_message_id", None),
+        "error": extra.pop("error", None),
+    }
+    assert not extra, extra
+    return base
+
+
+class GuionRegistro:
+    def __init__(self) -> None:
+        self.modelo, self.steps = Registro(), []
+
+    def save(self, note: str, entry: dict) -> None:
+        self.modelo.save(entry)
+        self.steps.append({"note": note, "op": "save", "entry": entry, "expect": None})
+
+    def list(self, note: str, notification_id: str) -> list[dict]:
+        got = self.modelo.list(notification_id)
+        self.steps.append({"note": note, "op": "list", "notification_id": notification_id, "expect": got})
+        return got
+
+    def due(self, note: str, now_ms: int, limit: object, claim_until_ms: int) -> object:
+        got = self.modelo.due(now_ms, limit, claim_until_ms)
+        self.steps.append(
+            {
+                "note": note,
+                "op": "due",
+                "now_ms": now_ms,
+                "limit": limit,
+                "claim_until_ms": claim_until_ms,
+                "expect": got,
+            }
+        )
+        return got
+
+
+def pares(entries: object) -> list[tuple[str, str]]:
+    assert isinstance(entries, list)
+    return [(e["notification_id"], e["channel"]) for e in entries]
+
+
+def registro_basico() -> dict:
+    g = GuionRegistro()
+    assert g.list("un aviso sin entregas no tiene entradas", "n1") == []
+    g.save("una entrega que salió", entrada(outcome="sent", provider_message_id="m-1"))
+    g.save("otro canal del mismo aviso", entrada(channel="push", next_at=6000, error="sin respuesta"))
+    g.save("otro aviso", entrada("n2", channel="email", outcome="skipped", attempts=1, at=2000))
+    got = g.list("las entradas de un aviso, por canal", "n1")
+    assert [e["channel"] for e in got] == ["email", "push"] and got[0]["provider_message_id"] == "m-1"
+    g.save(
+        "guardar de nuevo el mismo aviso y canal la reemplaza",
+        entrada(channel="push", outcome="sent", attempts=2, at=6000),
+    )
+    assert g.list("queda la última", "n1")[1]["attempts"] == 2
+    assert [e["channel"] for e in g.list("cada aviso tiene lo suyo", "n2")] == ["email"]
+    g.save("canales en orden por punto de código", entrada("n3", channel="\U0001f600", at=1))
+    g.save("canales en orden por punto de código (2)", entrada("n3", channel="～", at=1))
+    assert [e["channel"] for e in g.list("no por unidades UTF-16", "n3")] == ["～", "\U0001f600"]
+    return vector("registro/basico", "registro", g.steps)
+
+
+def registro_reclamos() -> dict:
+    g = GuionRegistro()
+    g.save("falló, toca a los 5 segundos", entrada("n1", next_at=5000))
+    g.save("falló, toca a los 3 segundos", entrada("n2", next_at=3000))
+    g.save("falló, sin reintento", entrada("n3", next_at=None))
+    g.save("salió: no toca nunca", entrada("n4", outcome="sent", next_at=1000))
+    g.save("silenciado: tampoco", entrada("n5", outcome="silenced", attempts=0, next_at=1000))
+    g.save("otro canal de n1, a la misma hora", entrada("n1", channel="push", next_at=5000))
+    assert g.due("el límite tiene que ser mayor que cero", 9000, 0, 10000) == {"error": "invalid_limit"}
+    assert g.due("el límite no puede ser nulo", 9000, None, 10000) == {"error": "invalid_limit"}
+    assert pares(g.due("antes de que toque nada", 2999, 10, 4000)) == []
+    assert pares(g.due("toca justo en next_attempt_at", 3000, 10, 4000)) == [("n2", "email")]
+    assert pares(g.due("lo reclamado no se vuelve a dar mientras dure el reclamo", 3500, 10, 4500)) == []
+    assert pares(g.due("vencido el reclamo, vuelve a tocar", 4000, 10, 4500)) == [("n2", "email")]
+    got = g.due("primero lo que tocaba antes, después aviso y canal", 9000, 2, 20000)
+    assert pares(got) == [("n2", "email"), ("n1", "email")]
+    assert pares(g.due("la tanda siguiente", 9000, 2, 20000)) == [("n1", "push")]
+    g.save("guardar libera el reclamo", entrada("n1", attempts=2, at=9000, next_at=9500))
+    assert pares(g.due("y vuelve a tocar con su nueva hora", 9500, 10, 20000)) == [("n1", "email")]
+    assert "claim_until_ms" not in g.list("el reclamo no es parte de la entrada", "n1")[0]
+    return vector("registro/reclamos", "registro", g.steps)
+
+
+# ---------------------------------------------------------------------------
+# La señal de cambios: quién escucha a quién.
+# ---------------------------------------------------------------------------
+
+
+class Senal:
+    def __init__(self) -> None:
+        self.oyentes: list[tuple[str, str]] = []
+        self.steps: list[dict] = []
+
+    def subscribe(self, note: str, listener: str, recipient: str) -> None:
+        assert all(name != listener for name, _ in self.oyentes)
+        self.oyentes.append((listener, recipient))
+        self.steps.append(
+            {"note": note, "op": "subscribe", "listener": listener, "recipient_id": recipient, "expect": None}
+        )
+
+    def unsubscribe(self, note: str, listener: str) -> None:
+        self.oyentes = [(name, who) for name, who in self.oyentes if name != listener]
+        self.steps.append({"note": note, "op": "unsubscribe", "listener": listener, "expect": None})
+
+    def publish(self, note: str, recipient: str) -> list[str]:
+        got = [name for name, who in self.oyentes if who == recipient]
+        self.steps.append({"note": note, "op": "publish", "recipient_id": recipient, "expect": got})
+        return got
+
+
+def senal_basico() -> dict:
+    g = Senal()
+    assert g.publish("sin oyentes no pasa nada", "ana") == []
+    g.subscribe("una pestaña de ana", "a1", "ana")
+    g.subscribe("otra pestaña de ana", "a2", "ana")
+    g.subscribe("una de beto", "b1", "beto")
+    assert g.publish("le llega a cada oyente de ana, una vez", "ana") == ["a1", "a2"]
+    assert g.publish("y a beto lo suyo", "beto") == ["b1"]
+    assert g.publish("el destinatario es texto exacto", "Ana") == []
+    g.unsubscribe("se cierra una pestaña", "a1")
+    assert g.publish("ya no le llega", "ana") == ["a2"]
+    g.subscribe("se abre otra", "a3", "ana")
+    assert g.publish("llega a las que escuchan ahora", "ana") == ["a2", "a3"]
+    g.subscribe("alguien llamado como una propiedad heredada", "c1", "__proto__")
+    assert g.publish("es un destinatario más", "__proto__") == ["c1"]
+    g.subscribe("un destinatario con espacios y dos puntos", "d1", "a: b")
+    assert g.publish("no se confunde con otro", "a") == []
+    assert g.publish("le llega al suyo", "a: b") == ["d1"]
+    return vector("senal/basico", "senal", g.steps)
 
 
 # ---------------------------------------------------------------------------
@@ -1832,11 +2518,23 @@ RECORRIDO_CATALOGO_SILENCIO = {
 
 
 class Recorrido:
-    def __init__(self, policy: dict, catalog: dict, channels: list[str]) -> None:
+    def __init__(
+        self,
+        policy: dict,
+        catalog: dict,
+        channels: list[str],
+        retry_delays: list[int] | None = None,
+        dispatch: bool = False,
+        locales: dict[str, list[str]] | None = None,
+    ) -> None:
         assert is_valid_policy(policy) and is_valid_catalog(catalog, policy) and valid_channels(channels)
+        assert retry_delays is None or all(type(d) is int and d > 0 for d in retry_delays)
         self.policy, self.catalog, self.channels = policy, catalog, channels
         self.store, self.prefs, self.steps = Modelo(), Ajustes(), []
         self.quiet_hours: dict[str, dict] = {}
+        self.retry_delays, self.dispatch = retry_delays, dispatch
+        self.locales = locales
+        self.log = None if retry_delays is None else Registro()
 
     def quiet(self, note: str, setting: dict, recipient="ana") -> None:
         assert valid_quiet_hours(setting), "el generador recibió un horario inválido"
@@ -1845,7 +2543,9 @@ class Recorrido:
             {"note": note, "op": "quiet", "recipient_id": recipient, "setting": setting, "expect": None}
         )
 
-    def save(self, note: str, changes: list[tuple[str, str, bool]], recipient="ana", scope=None) -> None:
+    def save(
+        self, note: str, changes: list[tuple[str, str, bool | None]], recipient="ana", scope=None
+    ) -> None:
         self.prefs.save(note, changes, recipient, scope)
         self.steps.append(self.prefs.steps.pop())
 
@@ -1892,12 +2592,17 @@ class Recorrido:
         notification_id: str,
         minute: int | None = None,
         available: list[str] | None = None,
+        at_ms: int | None = None,
         **outcomes: str,
     ) -> dict:
-        """Entrega otra vez un aviso que ya está en el almacén, sin guardar nada."""
+        """Entrega otra vez un aviso que ya está en el almacén, sin guardar nada.
+        `at_ms` es la hora de la llamada: con registro, es la del intento."""
+        assert self.log is None or at_ms is not None
         row = next(row for row in self.store.rows if row["id"] == notification_id)
-        expect = self._entregar(row, outcomes, minute, available)
+        expect = self._entregar(row, outcomes, minute, available, at_ms)
         step = {"note": note, "op": "deliver", "id": notification_id, "outcomes": outcomes, "expect": expect}
+        if at_ms is not None:
+            step["at_ms"] = at_ms
         if minute is not None:
             step["local_minute"] = minute
         if available is not None:
@@ -1915,45 +2620,167 @@ class Recorrido:
         members: object,
         available: list[str] | None,
     ) -> dict:
+        idiomas = self.locales or {}
         try:
-            draft = build_draft(self.catalog, event)
+            draft = build_draft(self.catalog, event, idiomas.get(event.get("recipient_id"), []))
         except Fallo as fallo:
             return {"error": {"reason": fallo.reason, "detail": fallo.detail}}
         group = self.catalog[draft["type"]].get("audience") == "group"
         if not members_ok(members, group):
             return {"error": {"reason": "invalid_field", "detail": "members"}}
-        added = self.store.add(draft, new_id, at_ms)
+        drafts = []
+        for member in members or []:
+            mine = {**event, "recipient_id": member["recipient_id"]}
+            try:
+                drafts.append(build_draft(self.catalog, mine, idiomas.get(member["recipient_id"], [])))
+            except Fallo as fallo:
+                return {"error": {"reason": fallo.reason, "detail": fallo.detail}}
+        ttl = self.catalog[draft["type"]].get("ttl_seconds")
+        expires_ms = None if ttl is None else at_ms + ttl * 1000
+        added = self.store.add(draft, new_id, at_ms, expires_ms)
         if "error" in added:
             return {"error": {"reason": added["error"], "detail": None}}
         if not added["created"]:
-            return {**added, "copies": [], "attempted": [], "deliveries": {}}
+            done = {**added, "copies": [], "attempted": [], "deliveries": {}}
+            if self.locales is not None:
+                done["texts"] = {}
+            return {**done, "dispatched": False} if self.dispatch else done
         copies = []
-        for member in members or []:
-            copy = self.store.add({**draft, "recipient_id": member["recipient_id"]}, member["id"], at_ms)
+        for member, mine in zip(members or [], drafts, strict=True):
+            copy = self.store.add(mine, member["id"], at_ms, expires_ms)
             if "error" in copy:
                 return {"error": {"reason": copy["error"], "detail": None}}
             copies.append(copy)
-        return {**added, "copies": copies, **self._entregar(draft, outcomes, minute, available)}
+        if self.dispatch:
+            return {**added, "copies": copies, "attempted": [], "deliveries": {}, "dispatched": True}
+        return {
+            **added,
+            "copies": copies,
+            **self._entregar(added["notification"], outcomes, minute, available, at_ms),
+        }
 
-    def _entregar(self, aviso: dict, outcomes: dict, minute: int | None, available: list[str] | None) -> dict:
-        """Los pasos que comparten `notify` y `deliver`: elegir los canales y entregar."""
+    def _destinos(self, aviso: dict, available: list[str] | None) -> list[str]:
         saved: dict = {}
         for (who, where, category, channel), enabled in self.prefs.cells.items():
             if who == aviso["recipient_id"] and where == aviso["scope"]:
                 saved.setdefault(category, {})[channel] = enabled
         usable = [c for c in self.channels if available is None or c in available]
-        targets = channels_for(self.policy, aviso["category"], saved, usable)
+        return channels_for(self.policy, aviso["category"], saved, usable)
+
+    def _silencio(self, aviso: dict, minute: int | None) -> bool:
         setting = self.quiet_hours.get(aviso["recipient_id"])
-        silent = setting is not None and minute is not None and in_quiet_hours(setting, minute)
-        deliveries, attempted = {}, []
+        return setting is not None and minute is not None and in_quiet_hours(setting, minute)
+
+    def _uno(self, aviso: dict, channel: str, silent: bool, outcomes: dict) -> tuple[str, bool]:
+        """El resultado de entregar por un canal que corresponde, y si se intentó."""
+        if silent and not self.policy[aviso["category"]][channel].get("urgent", False):
+            return "silenced", False
+        answer = outcomes.get(channel, "sent")
+        return (answer if answer in OUTCOMES else "failed"), True
+
+    def _anotar(self, aviso: dict, channel: str, outcome: str, attempted: bool, at_ms: int) -> None:
+        if self.log is None:
+            return
+        before = self.log.rows.get((aviso["id"], channel))
+        intentos = (0 if before is None else before["attempts"]) + (1 if attempted else 0)
+        esperas = self.retry_delays or []
+        siguiente = (
+            at_ms + esperas[intentos - 1] if outcome == "failed" and 1 <= intentos <= len(esperas) else None
+        )
+        self.log.save(
+            entrada(
+                aviso["id"],
+                channel,
+                outcome,
+                intentos,
+                at_ms,
+                siguiente,
+                recipient_id=aviso["recipient_id"],
+            )
+        )
+
+    def _entregar(
+        self,
+        aviso: dict,
+        outcomes: dict,
+        minute: int | None,
+        available: list[str] | None,
+        at_ms: int | None = None,
+    ) -> dict:
+        """Los pasos que comparten `notify` y `deliver`: elegir los canales y entregar."""
+        targets = self._destinos(aviso, available)
+        silent = self._silencio(aviso, minute)
+        deliveries, attempted, texts = {}, [], {}
         for channel in targets:
-            if silent and not self.policy[aviso["category"]][channel].get("urgent", False):
-                deliveries[channel] = "silenced"
-                continue
-            attempted.append(channel)
-            answer = outcomes.get(channel, "sent")
-            deliveries[channel] = answer if answer in OUTCOMES else "failed"
+            outcome, tried = self._uno(aviso, channel, silent, outcomes)
+            deliveries[channel] = outcome
+            if tried:
+                attempted.append(channel)
+                texts[channel] = render_for_channel(self.catalog, aviso, channel)
+            if self.log is not None:
+                assert at_ms is not None
+                self._anotar(aviso, channel, outcome, tried, at_ms)
+        if self.locales is not None:
+            return {"attempted": attempted, "deliveries": deliveries, "texts": texts}
         return {"attempted": attempted, "deliveries": deliveries}
+
+    def retry(
+        self,
+        note: str,
+        now_ms: int,
+        limit: int,
+        lease_ms: int,
+        minute: int | None = None,
+        available: list[str] | None = None,
+        **outcomes: str,
+    ) -> list[dict]:
+        """`retry_due`: reintenta lo que toca en el registro."""
+        assert self.log is not None
+        due = self.log.due(now_ms, limit, now_ms + lease_ms)
+        assert isinstance(due, list)
+        results = []
+        for entry in due:
+            row = self.store.get(entry["notification_id"], entry["recipient_id"])
+            channel = entry["channel"]
+            vigente = row is not None and not Modelo.vencido(row, now_ms) and row["category"] in self.policy
+            if row is None or not vigente or channel not in self._destinos(row, available):
+                outcome, tried = "skipped", False
+            else:
+                outcome, tried = self._uno(row, channel, self._silencio(row, minute), outcomes)
+            aviso = row or {"id": entry["notification_id"], "recipient_id": entry["recipient_id"]}
+            self._anotar(aviso, channel, outcome, tried, now_ms)
+            results.append(
+                {
+                    "notification_id": entry["notification_id"],
+                    "channel": channel,
+                    "outcome": outcome,
+                    "attempted": tried,
+                }
+            )
+        step = {
+            "note": note,
+            "op": "retry",
+            "now_ms": now_ms,
+            "limit": limit,
+            "lease_ms": lease_ms,
+            "outcomes": outcomes,
+            "expect": results,
+        }
+        if minute is not None:
+            step["local_minute"] = minute
+        if available is not None:
+            step["available"] = available
+        self.steps.append(step)
+        return results
+
+    def registro(self, note: str, notification_id: str) -> list[dict]:
+        assert self.log is not None
+        got = [
+            {k: e[k] for k in ("channel", "outcome", "attempts", "last_attempt_at_ms", "next_attempt_at_ms")}
+            for e in self.log.list(notification_id)
+        ]
+        self.steps.append({"note": note, "op": "log", "id": notification_id, "expect": got})
+        return got
 
 
 RECORRIDO_POLITICA = {
@@ -2021,6 +2848,11 @@ def recorrido_basico() -> dict:
         "push",
         "sms",
     ]
+    r.save(
+        "ana restablece el email y el sms de la actividad",
+        [("activity", "email", None), ("activity", "sms", None)],
+    )
+    assert r.notify("lo restablecido vuelve a la política", comment, "n8", 8000)["attempted"] == ["push"]
     return recorrido_vector("recorrido/basico", r)
 
 
@@ -2398,16 +3230,241 @@ def recorrido_miembros() -> dict:
     return recorrido_vector("recorrido/miembros", r)
 
 
+RECORRIDO_CATALOGO_VENCE = {
+    **RECORRIDO_CATALOGO,
+    "code.sent": {"category": "security", "title": "Tu código es {code}", "ttl_seconds": 600},
+    "report.ready": {
+        "category": "digest",
+        "title": "Informe: {name}",
+        "audience": "group",
+        "ttl_seconds": 60,
+    },
+}
+
+
+def recorrido_vencimiento() -> dict:
+    r = Recorrido(RECORRIDO_POLITICA, RECORRIDO_CATALOGO_VENCE, ["email"])
+    got = r.notify(
+        "un tipo con `ttl_seconds` guarda cuándo vence",
+        {"type": "code.sent", "recipient_id": "ana", "payload": {"code": "123"}},
+        "n1",
+        1000,
+    )
+    assert got["notification"]["expires_at_ms"] == 601000
+    got = r.notify(
+        "uno sin `ttl_seconds` no vence",
+        {"type": "comment.new", "recipient_id": "ana", "payload": {"author": "Beto", "excerpt": "Hola"}},
+        "n2",
+        2000,
+    )
+    assert got["notification"]["expires_at_ms"] is None
+    got = r.notify(
+        "las copias de un grupo vencen con el aviso",
+        {"type": "report.ready", "recipient_id": "equipo", "payload": {"name": "Marzo"}},
+        "n3",
+        3000,
+        members=[{"recipient_id": "ana", "id": "c1"}],
+    )
+    assert got["notification"]["expires_at_ms"] == 63000
+    assert got["copies"][0]["notification"]["expires_at_ms"] == 63000
+    return recorrido_vector("recorrido/vencimiento", r)
+
+
+def recorrido_reintentos() -> dict:
+    r = Recorrido(RECORRIDO_POLITICA, RECORRIDO_CATALOGO, ["email", "push", "sms"], retry_delays=[1000, 5000])
+    login = {"type": "login.new", "recipient_id": "ana", "payload": {"device": "Firefox"}}
+    got = r.notify("el email falla, el sms sale", login, "n1", 10000, email="failed")
+    assert got["deliveries"] == {"email": "failed", "sms": "sent"}
+    log = r.registro("cada entrega queda anotada; lo que falló, con su próximo intento", "n1")
+    assert log[0]["next_attempt_at_ms"] == 11000 and log[1]["next_attempt_at_ms"] is None
+    assert r.retry("antes de la hora no toca nada", 10999, 10, 30000) == []
+    got = r.retry(
+        "a la hora, se reintenta sólo el canal que falló; vuelve a fallar", 11000, 10, 30000, email="throws"
+    )
+    assert got == [{"notification_id": "n1", "channel": "email", "outcome": "failed", "attempted": True}]
+    assert r.registro("segundo intento: la segunda espera", "n1")[0]["next_attempt_at_ms"] == 16000
+    assert r.retry("todavía no", 15999, 10, 30000) == []
+    assert r.retry("el tercer intento sale", 16000, 10, 30000)[0]["outcome"] == "sent"
+    assert r.registro("tres intentos y ya no toca", "n1")[0]["attempts"] == 3
+    assert r.retry("lo que salió no se reintenta", 99999, 10, 30000) == []
+
+    r.notify("otro que falla", login, "n2", 20000, email="failed", sms="failed")
+    r.retry("falla otra vez", 21000, 10, 30000, email="failed", sms="failed")
+    r.retry("y otra: se acaban las esperas", 26000, 10, 30000, email="failed", sms="failed")
+    log = r.registro("sin más esperas, queda en failed sin próximo intento", "n2")
+    assert [(e["attempts"], e["next_attempt_at_ms"]) for e in log] == [(3, None), (3, None)]
+    assert r.retry("y ya no toca", 99999, 10, 30000) == []
+
+    comment = {"type": "comment.new", "recipient_id": "ana", "payload": {"author": "Beto", "excerpt": "Hola"}}
+    r.notify("un push que falla", comment, "n3", 30000, push="failed")
+    r.save("ana apaga el push antes del reintento", [("activity", "push", False)])
+    got = r.retry("el canal ya no corresponde: skipped, sin intentar", 31000, 10, 30000)
+    assert got == [{"notification_id": "n3", "channel": "push", "outcome": "skipped", "attempted": False}]
+    assert r.registro("skipped es final", "n3")[0]["attempts"] == 1
+
+    r.save("ana vuelve a encender el push", [("activity", "push", None)])
+    r.notify("otro push que falla", comment, "n4", 40000, push="failed")
+    r.quiet("ana se va a dormir", horario("00:00", "23:59", timezone="UTC"))
+    got = r.retry("un reintento en no molestar queda silenciado", 41000, 10, 30000, minute=600)
+    assert got[0]["outcome"] == "silenced" and not got[0]["attempted"]
+    assert r.registro("y no vuelve a tocar", "n4")[0]["next_attempt_at_ms"] is None
+    r.quiet("ana sin horario", horario(enabled=False))
+
+    r.notify("dos que fallan a la vez", login, "n5", 50000, email="failed", sms="failed")
+    first = r.retry("de a uno por tanda", 51000, 1, 30000, email="failed")
+    assert [(x["notification_id"], x["channel"]) for x in first] == [("n5", "email")]
+    second = r.retry("la tanda siguiente toma el otro", 51000, 1, 30000)
+    assert [(x["notification_id"], x["channel"]) for x in second] == [("n5", "sms")]
+    assert r.retry("el reintento que falló no toca hasta su nueva hora", 51000, 10, 30000) == []
+
+    r.deliver("entregar a mano también anota, y suma un intento", "n5", at_ms=52000, email="failed")
+    log = r.registro("deliver pisa la entrada con un intento más", "n5")
+    assert log[0]["attempts"] == 3 and log[0]["next_attempt_at_ms"] is None
+    return recorrido_vector("recorrido/reintentos", r)
+
+
+RECORRIDO_CATALOGO_VENCE_PRONTO = {
+    **RECORRIDO_CATALOGO,
+    "code.sent": {"category": "security", "title": "Tu código es {code}", "ttl_seconds": 1},
+}
+
+
+def recorrido_reintentos_bordes() -> dict:
+    r = Recorrido(
+        RECORRIDO_POLITICA, RECORRIDO_CATALOGO_VENCE_PRONTO, ["email", "sms"], retry_delays=[500, 5000]
+    )
+    code = {"type": "code.sent", "recipient_id": "ana", "payload": {"code": "1"}}
+    r.notify("un código que falla y vence en un segundo", code, "n1", 1000, email="failed")
+    assert (
+        r.retry("se reintenta antes de que venza", 1500, 10, 1000, email="failed")[0]["outcome"] == "failed"
+    )
+    got = r.retry("vencido el aviso, no se reintenta", 6500, 10, 1000)
+    assert got[0] == {"notification_id": "n1", "channel": "email", "outcome": "skipped", "attempted": False}
+    r.notify("sin esperas disponibles, igual se anota", code, "n2", 7000, email="sent")
+    assert r.registro("lo que salió queda anotado", "n2")[0]["outcome"] == "sent"
+    return recorrido_vector("recorrido/reintentos-bordes", r)
+
+
+def recorrido_sin_esperas() -> dict:
+    r = Recorrido(RECORRIDO_POLITICA, RECORRIDO_CATALOGO, ["email", "sms"], retry_delays=[])
+    login = {"type": "login.new", "recipient_id": "ana", "payload": {"device": "Firefox"}}
+    r.notify("con registro y sin esperas, lo que falla se anota", login, "n1", 1000, email="failed")
+    assert r.registro("queda failed sin próximo intento", "n1")[0]["next_attempt_at_ms"] is None
+    assert r.retry("y no se reintenta", 99999, 10, 1000) == []
+    return recorrido_vector("recorrido/sin-esperas", r)
+
+
+def recorrido_despacho() -> dict:
+    r = Recorrido(RECORRIDO_POLITICA, RECORRIDO_CATALOGO_GRUPOS, ["email", "push", "sms"], dispatch=True)
+    comment = {
+        "type": "comment.new",
+        "recipient_id": "ana",
+        "payload": {"author": "Beto", "excerpt": "Hola"},
+        "dedupe_key": "c-1",
+    }
+    got = r.notify("con despacho, se guarda y no se entrega", comment, "n1", 1000)
+    assert got["created"] and got["dispatched"] and got["deliveries"] == {}
+    got = r.notify("un repetido no se despacha", comment, "n2", 2000)
+    assert not got["created"] and not got["dispatched"]
+    report = {"type": "report.ready", "recipient_id": "equipo", "payload": {"name": "Marzo"}}
+    got = r.notify(
+        "un aviso de grupo se despacha una vez, con sus copias guardadas",
+        report,
+        "n3",
+        3000,
+        members=[{"recipient_id": "ana", "id": "c1"}],
+    )
+    assert got["dispatched"] and len(got["copies"]) == 1
+    assert "dispatched" not in r.notify(
+        "un evento rechazado no llega a despacharse", {"type": "nope"}, "n4", 4000
+    )
+    got = r.deliver("después, quien integra entrega lo despachado", "n1")
+    assert got["deliveries"] == {"push": "sent"}
+    return recorrido_vector("recorrido/despacho", r)
+
+
 def recorrido_vector(vector_id: str, r: Recorrido) -> dict:
-    return {
+    out = {
         "spec": SPEC,
         "id": vector_id,
         "kind": "recorrido",
         "policy": r.policy,
         "catalog": r.catalog,
         "channels": r.channels,
-        "steps": r.steps,
     }
+    if r.retry_delays is not None:
+        out["retry_delays_ms"] = r.retry_delays
+    if r.dispatch:
+        out["dispatch"] = True
+    if r.locales is not None:
+        out["locales"] = r.locales
+    return {**out, "steps": r.steps}
+
+
+RECORRIDO_CATALOGO_IDIOMAS = {
+    **RECORRIDO_CATALOGO,
+    "comment.new": {
+        "category": "activity",
+        "title": {"es": "{author} comentó", "en": "{author} commented"},
+        "body": {"es": "{excerpt}", "en": "{excerpt}"},
+        "default_locale": "es",
+        "channels": {
+            "email": {"title": {"es": "Nuevo comentario de {author}", "en": "New comment from {author}"}}
+        },
+    },
+    "report.ready": {
+        "category": "digest",
+        "title": {"es": "Informe listo: {name}", "en": "Report ready: {name}"},
+        "default_locale": "es",
+        "audience": "group",
+    },
+}
+
+
+def recorrido_idiomas() -> dict:
+    r = Recorrido(
+        RECORRIDO_POLITICA,
+        RECORRIDO_CATALOGO_IDIOMAS,
+        ["email", "push", "sms"],
+        locales={"ana": ["en", "es"], "beto": ["fr"], "equipo": ["es"]},
+    )
+    comment = {"type": "comment.new", "recipient_id": "ana", "payload": {"author": "Beto", "excerpt": "Hola"}}
+    got = r.notify("se redacta en el idioma de quien recibe y se guarda", comment, "n1", 1000)
+    assert got["notification"]["title"] == "Beto commented" and got["notification"]["locale"] == "en"
+    r.save("ana pide también email", [("activity", "email", True)])
+    got = r.notify("cada canal recibe su texto; el que no tiene, el de la bandeja", comment, "n2", 2000)
+    assert got["texts"]["email"]["title"] == "New comment from Beto"
+    assert got["texts"]["push"]["title"] == "Beto commented"
+    got = r.notify(
+        "un idioma que el catálogo no tiene: el de la entrada por defecto",
+        {**comment, "recipient_id": "beto"},
+        "n3",
+        3000,
+    )
+    assert got["notification"]["locale"] == "es"
+    got = r.notify(
+        "las copias de un grupo, cada una en el idioma del miembro",
+        {"type": "report.ready", "recipient_id": "equipo", "payload": {"name": "Marzo"}},
+        "n4",
+        4000,
+        members=[{"recipient_id": "ana", "id": "c1"}, {"recipient_id": "carla", "id": "c2"}],
+    )
+    assert [c["notification"]["title"] for c in got["copies"]] == [
+        "Report ready: Marzo",
+        "Informe listo: Marzo",
+    ]
+    assert (
+        r.notify(
+            "sin traducir, sin idioma",
+            {"type": "login.new", "recipient_id": "ana", "payload": {"device": "Firefox"}},
+            "n5",
+            5000,
+        )["notification"]["locale"]
+        is None
+    )
+    got = r.deliver("entregar de nuevo usa el idioma guardado", "n2")
+    assert got["texts"]["email"]["title"] == "New comment from Beto"
+    return recorrido_vector("recorrido/idiomas", r)
 
 
 def canales_configurados() -> dict:
@@ -2605,7 +3662,9 @@ def en_el_cable(row: dict) -> dict:
         "action_url": row["action_url"],
         "payload": row["payload"],
         "scope": row["scope"],
+        "locale": row["locale"],
         "created_at": iso(row["created_at_ms"]),
+        "expires_at": None if row["expires_at_ms"] is None else iso(row["expires_at_ms"]),
         "read_at": None if row["read_at_ms"] is None else iso(row["read_at_ms"]),
     }
 
@@ -2618,17 +3677,31 @@ def ok(body: dict) -> dict:
     return {"status": 200, "body": body}
 
 
+EVENTOS_CABECERAS = {
+    "content-type": "text/event-stream",
+    "cache-control": "no-store",
+    "x-accel-buffering": "no",
+}
+
+
 class Servidor:
-    def __init__(self, policy: dict, available: list[str]) -> None:
+    def __init__(self, policy: dict, available: list[str], retry_ms: int | None = None) -> None:
         self.policy, self.available = policy, available
+        self.retry_ms = retry_ms
         self.modelo = Modelo()
         self.ajustes: dict[tuple[str, str | None], dict] = {}
         self.horarios: dict[str, dict] = {}
 
     def atender(self, who, method, path, query, body, raw, at_ms) -> dict | None:
         id_read = re.fullmatch(r"/feed/([^/]+)/read", path)
+        # `/feed/read-all` es la ruta de marcar todo, no un aviso con ese id.
+        id_only = None if path in RUTAS else re.fullmatch(r"/feed/([^/]+)", path)
         if id_read:
             allowed = ("POST",)
+        elif id_only:
+            allowed = ("DELETE",)
+        elif path == "/events" and self.retry_ms is not None:
+            allowed = ("GET",)
         elif path in RUTAS:
             allowed = RUTAS[path] if isinstance(RUTAS[path], tuple) else (RUTAS[path],)
         else:
@@ -2645,22 +3718,33 @@ class Servidor:
         if id_read:
             row_id = urllib.parse.unquote(id_read.group(1))
             return ok({"changed": self.modelo.mark_read(row_id, who, at_ms)})
+        if id_only:
+            row_id = urllib.parse.unquote(id_only.group(1))
+            return ok({"deleted": self.modelo.delete(row_id, who)})
         if path == "/feed":
-            return self.feed(who, params)
-        if path == "/unread-count":
+            return self.feed(who, params, at_ms)
+        if path in ("/unread-count", "/events"):
             cap_text = params.get("cap", "99")
             if not DECIMAL.fullmatch(cap_text) or int(cap_text) > 1000:
                 return falla(400, "invalid_cap")
             cap = int(cap_text)
-            n = self.modelo.count_unread(who, params.get("scope"), cap + 1)
-            return ok({"count": min(n, cap), "capped": n > cap})
+            n = self.modelo.count_unread(who, params.get("scope"), cap + 1, at_ms)
+            estado = {"count": min(n, cap), "capped": n > cap}
+            if path == "/unread-count":
+                return ok(estado)
+            events = [{"field": "retry", "value": str(self.retry_ms)}]
+            events += [
+                {"field": "event", "value": "unread"},
+                {"field": "data", "value": json.dumps(estado, separators=(",", ":"))},
+            ]
+            return {"status": 200, "headers": EVENTOS_CABECERAS, "events": events}
         if path == "/feed/read-all":
             return self.read_all(who, body, raw, at_ms)
         if path == "/preferences":
             return self.preferencias(who, method, params.get("scope"), body, raw)
         return self.horario(who, method, body, raw)
 
-    def feed(self, who: str, params: dict) -> dict:
+    def feed(self, who: str, params: dict, at_ms: int) -> dict:
         limit_text = params.get("limit", "20")
         if not DECIMAL.fullmatch(limit_text) or int(limit_text) > 100:
             return falla(400, "invalid_limit")
@@ -2679,6 +3763,7 @@ class Servidor:
                 "unread_only": params.get("unread_only") == "true",
                 "category": params.get("category"),
                 "scope": params.get("scope"),
+                "now_ms": at_ms,
             }
         )
         edge = page["next_cursor"]
@@ -2710,7 +3795,13 @@ class Servidor:
                 e = result["error"]
                 return falla(422, e["reason"], category=e["category"], channel=e["channel"])
             for change in result["changes"]:
-                guardado.setdefault(change["category"], {})[change["channel"]] = change["enabled"]
+                celdas = guardado.setdefault(change["category"], {})
+                if change["enabled"] is None:
+                    celdas.pop(change["channel"], None)
+                    if not celdas:
+                        del guardado[change["category"]]
+                else:
+                    celdas[change["channel"]] = change["enabled"]
         return ok({"categories": matrix_for(self.policy, guardado, self.available)})
 
     def horario(self, who, method, body, raw) -> dict:
@@ -2728,19 +3819,23 @@ class Servidor:
 class Pedidos:
     """Arma los pasos de un vector `http` contra el servidor de juguete."""
 
-    def __init__(self, policy: dict | None = None, available: list[str] | None = None) -> None:
+    def __init__(
+        self, policy: dict | None = None, available: list[str] | None = None, retry_ms: int | None = None
+    ) -> None:
         self.policy = EJEMPLO if policy is None else policy
         self.available = ["email"] if available is None else available
-        self.servidor = Servidor(self.policy, self.available)
+        self.retry_ms = retry_ms
+        self.servidor = Servidor(self.policy, self.available, retry_ms)
         self.steps: list[dict] = []
         self.clock = 100_000
 
-    def add(self, note, new_id, at_ms, **draft) -> None:
+    def add(self, note, new_id, at_ms, expires_ms=None, **draft) -> None:
         d = aviso(**draft)
-        expect = self.servidor.modelo.add(d, new_id, at_ms)
-        self.steps.append(
-            {"note": note, "op": "add", "draft": d, "id": new_id, "at_ms": at_ms, "expect": expect}
-        )
+        expect = self.servidor.modelo.add(d, new_id, at_ms, expires_ms)
+        step = {"note": note, "op": "add", "draft": d, "id": new_id, "at_ms": at_ms}
+        if expires_ms is not None:
+            step["expires_at_ms"] = expires_ms
+        self.steps.append({**step, "expect": expect})
 
     def req(self, note, method, path, query=(), body=..., raw=None, who="ana"):
         self.clock += 1000
@@ -2759,14 +3854,16 @@ class Pedidos:
         return got
 
     def vector(self, vector_id: str) -> dict:
-        return {
+        out = {
             "spec": SPEC,
             "id": vector_id,
             "kind": "http",
             "policy": self.policy,
             "available": self.available,
-            "steps": self.steps,
         }
+        if self.retry_ms is not None:
+            out["retry_ms"] = self.retry_ms
+        return {**out, "steps": self.steps}
 
 
 def items_of(response: dict) -> list[str]:
@@ -2917,9 +4014,17 @@ def http_preferencias() -> dict:
     assert code_of(p.req("sin persona", "GET", "/preferences", who=None)) == (401, "unauthenticated")
     assert code_of(p.req("no se borra", "DELETE", "/preferences")) == (405, "method_not_allowed")
     r = p.req("la matriz de quien nunca cambió nada", "GET", "/preferences")
-    assert r["body"]["categories"]["activity"]["email"] == {"enabled": False, "locked": False}
+    assert r["body"]["categories"]["activity"]["email"] == {
+        "enabled": False,
+        "locked": False,
+        "overridden": False,
+    }
     r = p.req("un cambio", "PATCH", "/preferences", body={"activity": {"email": True}})
-    assert r["body"]["categories"]["activity"]["email"] == {"enabled": True, "locked": False}
+    assert r["body"]["categories"]["activity"]["email"] == {
+        "enabled": True,
+        "locked": False,
+        "overridden": True,
+    }
     r = p.req("queda guardado", "GET", "/preferences")
     assert r["body"]["categories"]["activity"]["email"]["enabled"] is True
     r = p.req("los ámbitos no se heredan", "GET", "/preferences", [("scope", "acme")])
@@ -2973,7 +4078,93 @@ def http_preferencias() -> dict:
     ]:
         assert code_of(p.req(note, "PATCH", "/preferences", **kwargs)) == (400, "invalid_body"), note
     assert p.req("un pedido vacío es válido", "PATCH", "/preferences", body={})["status"] == 200
+    r = p.req("restablecer con `null`", "PATCH", "/preferences", body={"activity": {"email": None}})
+    assert r["body"]["categories"]["activity"]["email"] == {
+        "enabled": False,
+        "locked": False,
+        "overridden": False,
+    }
+    r = p.req("en el ámbito, lo cambiado está `overridden`", "GET", "/preferences", [("scope", "acme")])
+    assert r["body"]["categories"]["invitations"]["email"]["overridden"] is True
+    r = p.req(
+        "restablecer en un ámbito",
+        "PATCH",
+        "/preferences",
+        [("scope", "acme")],
+        body={"invitations": {"email": None}},
+    )
+    assert r["body"]["categories"]["invitations"]["email"] == {
+        "enabled": True,
+        "locked": False,
+        "overridden": False,
+    }
+    assert p.req(
+        "restablecer una celda bloqueada", "PATCH", "/preferences", body={"security": {"email": None}}
+    )["body"]["error"] == {"code": "locked", "category": "security", "channel": "email"}
     return p.vector("http/preferencias")
+
+
+def http_vencimiento() -> dict:
+    p = Pedidos()
+    # El reloj del servidor empieza en 100000 y avanza un segundo por pedido.
+    p.add("vence en el pedido 3", "n1", 1000, expires_ms=103000)
+    p.add("no vence", "n2", 2000)
+    p.add("un id que es el nombre de la ruta de marcar todo", "read-all", 3000)
+    p.add("uno de beto", "b1", 4000, recipient="beto")
+    r = p.req("se ve con su vencimiento", "GET", "/feed")
+    assert items_of(r) == ["read-all", "n2", "n1"]
+    assert r["body"]["items"][2]["expires_at"] == iso(103000) and r["body"]["items"][1]["expires_at"] is None
+    assert p.req("cuenta lo que no venció", "GET", "/unread-count")["body"]["count"] == 3
+    assert items_of(p.req("vencido con la hora del servidor", "GET", "/feed")) == ["read-all", "n2"]
+    assert p.req("y no cuenta", "GET", "/unread-count")["body"]["count"] == 2
+    assert p.req("ni se marca", "POST", "/feed/n1/read")["body"] == {"changed": False}
+    assert code_of(p.req("borrar es DELETE", "GET", "/feed/n2")) == (405, "method_not_allowed")
+    assert code_of(p.req("sin persona", "DELETE", "/feed/n2", who=None)) == (401, "unauthenticated")
+    assert p.req("borrar uno", "DELETE", "/feed/n2")["body"] == {"deleted": True}
+    assert p.req("borrarlo de nuevo", "DELETE", "/feed/n2")["body"] == {"deleted": False}
+    assert p.req("lo de otra persona no", "DELETE", "/feed/b1")["body"] == {"deleted": False}
+    assert p.req("borrar lo vencido también", "DELETE", "/feed/n1")["body"] == {"deleted": True}
+    assert code_of(p.req("`read-all` es la ruta de marcar todo", "DELETE", "/feed/read-all")) == (
+        405,
+        "method_not_allowed",
+    )
+    assert p.req("codificado, es un id", "DELETE", "/feed/read%2Dall")["body"] == {"deleted": True}
+    assert p.req("sin id no es una ruta", "DELETE", "/feed/") is None
+    assert items_of(p.req("no queda nada", "GET", "/feed")) == []
+    assert items_of(p.req("beto conserva lo suyo", "GET", "/feed", who="beto")) == ["b1"]
+    return p.vector("http/vencimiento")
+
+
+def http_eventos() -> dict:
+    p = Pedidos(retry_ms=1500)
+    for index in range(1, 4):
+        p.add(f"aviso {index}", f"n{index}", index * 1000)
+    p.add("uno de otro ámbito", "n4", 4000, scope="otro")
+    p.add("uno que vence entre el primer flujo y el segundo", "n5", 5000, expires_ms=103_500)
+    assert code_of(p.req("sin persona", "GET", "/events", who=None)) == (401, "unauthenticated")
+    assert code_of(p.req("es GET", "POST", "/events")) == (405, "method_not_allowed")
+    r = p.req("abre el flujo con el estado actual", "GET", "/events")
+    assert r["status"] == 200 and r["events"][-1]["value"] == '{"count":5,"capped":false}'
+    r = p.req("lo vencido no cuenta", "GET", "/events")
+    assert r["events"][-1]["value"] == '{"count":4,"capped":false}'
+    r = p.req("con ámbito y tope, como el contador", "GET", "/events", [("scope", "acme"), ("cap", "2")])
+    assert r["events"][-1]["value"] == '{"count":2,"capped":true}'
+    for note, value in [("tope cero", "0"), ("tope raro", "x")]:
+        assert code_of(p.req(note, "GET", "/events", [("cap", value)])) == (400, "invalid_cap")
+    assert code_of(p.req("un parámetro repetido", "GET", "/events", [("cap", "2"), ("cap", "3")])) == (
+        400,
+        "invalid_query",
+    )
+    p.req("leer uno", "POST", "/feed/n1/read")
+    r = p.req("al reconectar, el primer evento ya es el estado de ahora", "GET", "/events")
+    assert r["events"][-1]["value"] == '{"count":3,"capped":false}'
+    return p.vector("http/eventos")
+
+
+def http_sin_senal() -> dict:
+    p = Pedidos()
+    assert p.req("sin señal, /events no es una ruta", "GET", "/events") is None
+    return p.vector("http/sin-senal")
 
 
 def http_horario() -> dict:
@@ -3009,7 +4200,8 @@ def vector(vector_id: str, kind: str, cases: list, policy: dict | None = None) -
     out: dict = {"spec": SPEC, "id": vector_id, "kind": kind}
     if policy is not None:
         out["policy"] = policy
-    out["steps" if kind in ("bandeja", "preferencias-guardadas", "silencio-guardado") else "cases"] = cases
+    secuencias = ("bandeja", "preferencias-guardadas", "silencio-guardado", "registro", "senal")
+    out["steps" if kind in secuencias else "cases"] = cases
     return out
 
 
@@ -3026,6 +4218,8 @@ ALL = [
     plantilla_render,
     catalogo_validacion,
     aviso_armado,
+    aviso_idiomas,
+    aviso_canal,
     bandeja_basico,
     bandeja_duplicados,
     bandeja_paginado,
@@ -3034,8 +4228,16 @@ ALL = [
     bandeja_marcar_todo,
     bandeja_contador,
     bandeja_personas,
+    bandeja_vencimiento,
+    bandeja_borrar,
+    bandeja_leer_uno,
+    bandeja_idioma,
     guardadas_basico,
     guardadas_aislamiento,
+    guardadas_restablecer,
+    registro_basico,
+    registro_reclamos,
+    senal_basico,
     recorrido_basico,
     recorrido_fallas,
     recorrido_duplicados,
@@ -3048,6 +4250,12 @@ ALL = [
     recorrido_silencio,
     recorrido_grupos,
     recorrido_miembros,
+    recorrido_vencimiento,
+    recorrido_reintentos,
+    recorrido_reintentos_bordes,
+    recorrido_sin_esperas,
+    recorrido_despacho,
+    recorrido_idiomas,
     canales_configurados,
     silencio_validacion,
     silencio_horario,
@@ -3057,6 +4265,9 @@ ALL = [
     http_bandeja,
     http_preferencias,
     http_horario,
+    http_vencimiento,
+    http_eventos,
+    http_sin_senal,
 ]
 
 

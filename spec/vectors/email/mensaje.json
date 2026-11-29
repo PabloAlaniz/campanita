@@ -16,6 +16,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -37,6 +38,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -58,6 +60,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -79,6 +82,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -100,6 +104,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -121,6 +126,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -142,6 +148,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -163,6 +170,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -184,6 +192,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -205,6 +214,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -226,6 +236,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -247,6 +258,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -268,6 +280,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -289,6 +302,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -310,6 +324,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },
@@ -331,6 +346,7 @@
     "payload": {},
     "scope": null,
     "dedupe_key": null,
+    "locale": null,
     "created_at_ms": 1000,
     "read_at_ms": null
    },

@@ -22,10 +22,10 @@ from campanita import (
     parse_policy,
     parse_quiet_hours,
 )
-from campanita._inbox import from_ms
+from campanita._inbox import from_ms, to_ms
 from campanita.conformance import notification_to_wire
 from campanita.ports import DeliveryResult
-from campanita.stores import MemoryPreferenceStore, MemoryQuietHoursStore, MemoryStore
+from campanita.stores import MemoryDeliveryLog, MemoryPreferenceStore, MemoryQuietHoursStore, MemoryStore
 
 SPEC = Path(__file__).resolve().parents[2] / "spec" / "vectors"
 VECTORS = sorted((SPEC / "recorrido").glob("*.json"))
@@ -38,9 +38,12 @@ class Scripted:
         self.id = channel_id
         self.answer = "sent"
         self.sent: list[str] = []
+        #: El título y el cuerpo que recibió, del último envío.
+        self.text: dict[str, Any] | None = None
 
     async def send(self, notification: Notification) -> Any:
         self.sent.append(notification.id)
+        self.text = {"title": notification.title, "body": notification.body}
         if self.answer == "throws":
             raise RuntimeError("el proveedor no responde")
         if self.answer == "garbage":
@@ -68,6 +71,10 @@ def test_recorrido(path: Path) -> None:
         # Lo que devuelve la función de disponibilidad en este paso; sin valor, la instalación no tiene.
         available: list[list[str] | None] = [None]
         known: dict[str, Notification] = {}
+        # La hora de la llamada para `deliver`; `notify` y `retry` la traen en el paso.
+        clock = [0]
+        log = MemoryDeliveryLog() if "retry_delays_ms" in vector else None
+        dispatched: list[str] = []
         notifier = Notifier(
             policy=policy,
             catalog=parse_catalog(vector["catalog"], policy),
@@ -77,6 +84,11 @@ def test_recorrido(path: Path) -> None:
             quiet_hours=quiet_hours,
             local_minute=lambda _zone, _moment: minute[0],
             available=lambda _who, _scope: vector["channels"] if available[0] is None else available[0],
+            clock=lambda: from_ms(clock[0]),
+            delivery_log=log,
+            retry_delays_ms=vector.get("retry_delays_ms", ()),
+            dispatch=(lambda n: dispatched.append(n.id)) if vector.get("dispatch") else None,
+            locales=(lambda who, _scope: vector["locales"].get(who, [])) if "locales" in vector else None,
         )
         for index, step in enumerate(vector["steps"]):
             where = f"{vector['id']} paso {index} ({step['note']})"
@@ -87,18 +99,56 @@ def test_recorrido(path: Path) -> None:
             if step["op"] == "quiet":
                 await quiet_hours.set_quiet_hours(step["recipient_id"], parse_quiet_hours(step["setting"]))
                 continue
+            if step["op"] == "log":
+                assert log is not None
+                got_log = [
+                    {
+                        "channel": e.channel,
+                        "outcome": e.outcome,
+                        "attempts": e.attempts,
+                        "last_attempt_at_ms": to_ms(e.last_attempt_at),
+                        "next_attempt_at_ms": None if e.next_attempt_at is None else to_ms(e.next_attempt_at),
+                    }
+                    for e in await log.list_entries(step["id"])
+                ]
+                assert got_log == step["expect"], where
+                continue
             minute[0] = step.get("local_minute")
             available[0] = step.get("available")
             for channel in channels:
                 channel.answer = step["outcomes"].get(channel.id, "sent")
                 channel.sent.clear()
+                channel.text = None
             got: dict[str, Any]
+            if step["op"] == "retry":
+                retried = await notifier.retry_due(
+                    now=from_ms(step["now_ms"]), limit=step["limit"], lease_ms=step["lease_ms"]
+                )
+                got_retry = [
+                    {
+                        "notification_id": r.notification_id,
+                        "channel": r.channel,
+                        "outcome": r.result.outcome,
+                        "attempted": r.attempted,
+                    }
+                    for r in retried
+                ]
+                assert got_retry == step["expect"], where
+                llamados = sorted(
+                    f"{x['notification_id']}/{x['channel']}" for x in got_retry if x["attempted"]
+                )
+                enviados = sorted(f"{n}/{channel.id}" for channel in channels for n in channel.sent)
+                assert enviados == llamados, where
+                continue
             if step["op"] == "deliver":
+                clock[0] = step.get("at_ms", 0)
                 entregas = await notifier.deliver(known[step["id"]])
                 got = {
                     "attempted": [c for c, d in entregas.items() if d.outcome != "silenced"],
                     "deliveries": {c: d.outcome for c, d in entregas.items()},
                 }
+                if "locales" in vector:
+                    got["texts"] = {c.id: c.text for c in channels if c.text is not None}
                 assert got == step["expect"], where
                 assert sorted(channel.id for channel in channels if channel.sent) == sorted(
                     got["attempted"]
@@ -116,6 +166,9 @@ def test_recorrido(path: Path) -> None:
             except StoreError as rejected:
                 got = {"error": {"reason": rejected.reason, "detail": None}}
             else:
+                if vector.get("dispatch"):
+                    assert dispatched == ([result.notification.id] if result.dispatched else []), where
+                    dispatched.clear()
                 known[result.notification.id] = result.notification
                 for copy in result.copies:
                     known[copy.notification.id] = copy.notification
@@ -135,6 +188,10 @@ def test_recorrido(path: Path) -> None:
                         channel: delivery.outcome for channel, delivery in result.deliveries.items()
                     },
                 }
+                if vector.get("dispatch"):
+                    got["dispatched"] = result.dispatched
+                if "locales" in vector:
+                    got["texts"] = {c.id: c.text for c in channels if c.text is not None}
             assert got == step["expect"], where
             # Lo que el recorrido dice que intentó es lo que los canales recibieron.
             llamados = sorted(channel.id for channel in channels if channel.sent)

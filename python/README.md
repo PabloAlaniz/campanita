@@ -36,7 +36,7 @@ resolve_channels(policy, "security", {"security": {"email": False}}, disponibles
 # frozenset({'email'}): seguridad está bloqueada, el override no la apaga
 
 effective_matrix(policy, overrides, disponibles)["activity"]["push"]
-# MatrixCell(enabled=False, locked=True): push todavía no está disponible
+# MatrixCell(enabled=False, locked=True, overridden=False): push todavía no está disponible
 
 validate_patch(policy, {"activity": {"email": False}}, disponibles)
 # (Change(category='activity', channel='email', enabled=False),)
@@ -79,6 +79,56 @@ build_notification(catalog, {"type": "comments.new", "recipient_id": "user-7", "
 Las plantillas sólo reemplazan `{variables}` por texto o enteros. No hay formatos ni expresiones:
 lo que hacen es igual en todos los lenguajes.
 
+### Idiomas
+
+Un texto del catálogo puede ser un objeto de idioma a plantilla. Un tipo traducido declara su
+`default_locale`, el que vale cuando la persona no habla ninguno de los suyos: campanita no elige
+uno.
+
+```python
+catalog = parse_catalog(
+    {
+        "comments.new": {
+            "category": "activity",
+            "title": {"es": "{author} comentó", "en": "{author} commented"},
+            "default_locale": "es",
+        },
+    },
+    policy,
+)
+```
+
+El idioma se elige al armar el aviso, con la lista de idiomas de quien lo recibe, y el aviso se
+guarda ya redactado y con su `locale`. Los idiomas se comparan exactos: `es-AR` no es `es`, y no
+hay recortes de región ni reglas de plural. Si querés que `es-AR` caiga en `es`, ponelos los dos
+en la lista que devuelve tu función.
+
+```python
+notifier = Notifier(..., locales=idiomas_de)  # tu función: (recipient_id, scope) -> ["en", "es"]
+build_notification(catalog, evento, ["fr", "en"]).locale  # 'en'
+build_notification(catalog, evento, ["fr"]).locale  # 'es': el default_locale
+```
+
+En un aviso de grupo, cada copia se redacta en el idioma de su miembro.
+
+### Texto por canal
+
+Un tipo puede darle a un canal un título o un cuerpo propios. Lo que el canal no redefine es lo
+de la bandeja:
+
+```python
+"comments.new": {
+    "category": "activity",
+    "title": "{author} comentó en {document}",
+    "channels": {"sms": {"title": "{author} comentó"}},
+}
+```
+
+El texto de cada canal se redacta al entregar, con el payload guardado. Si el evento no alcanza
+para algún canal, se rechaza al avisar; si después el catálogo cambia y un aviso viejo ya no se
+puede redactar, el canal recibe el texto de la bandeja: una entrega nunca falla por un texto.
+`render_for_channel(catalog, aviso, "sms")` devuelve lo que recibiría un canal.
+
 ## La bandeja
 
 Un almacén guarda los avisos y contesta la bandeja. Hay tres incluidos (en memoria, SQLite y
@@ -108,6 +158,40 @@ await store.mark_all_read("user-7", before=page.items[0].created_at, read_at=dat
 
 `SqliteStore` usa `sqlite3` de la biblioteca estándar y bloquea mientras corre cada consulta:
 alcanza para aplicaciones chicas, herramientas y tests.
+
+### Vencimiento y borrado
+
+Un tipo del catálogo puede decir cuánto vive un aviso en la bandeja, en segundos. Sin
+`ttl_seconds`, el aviso no vence: campanita no elige una duración.
+
+```python
+catalog = parse_catalog(
+    {
+        "codes.sent": {"category": "security", "title": "Tu código es {code}", "ttl_seconds": 600},
+    },
+    policy,
+)
+```
+
+`Notifier` guarda cuándo vence cada aviso (y sus copias, si es de grupo). Lo vencido no se lista
+ni se cuenta cuando la consulta lleva el instante (`FeedQuery(..., now=...)`,
+`count_unread(..., now=...)`; la bandeja por HTTP lo pasa siempre), y no se marca como leído.
+Borrarlo es otra cosa, y lo decide quien integra:
+
+```python
+await store.delete("n1", "user-7")  # uno, de esa persona
+await store.purge(now=datetime.now(UTC), limit=500)  # lo vencido, por tandas
+```
+
+`purge` borra primero lo que venció antes y devuelve cuántos borró: se llama desde el proceso
+periódico que ya tengas, hasta que devuelve menos que `limit`. Mientras un aviso vencido no se
+borra, su `dedupe_key` sigue contando como repetida.
+
+Una tabla creada con una versión anterior no tiene las columnas del vencimiento y del idioma:
+`create_schema()` se las agrega. Si las tablas las crea tu migración, sumá
+`ALTER TABLE campanita_notifications ADD COLUMN expires_at_ms INTEGER` (en Postgres, `BIGINT`),
+`ADD COLUMN locale TEXT` y el índice `_exp` de `postgres_schema()`. El registro de entregas es una
+tabla nueva, `campanita_deliveries`.
 
 ### Postgres
 
@@ -161,6 +245,41 @@ effective_matrix(policy, overrides, disponibles)  # lo que muestra la pantalla
 resolve_channels(policy, "activity", overrides, disponibles)  # por dónde sale el próximo aviso
 ```
 
+Para **restablecer** una celda, el pedido lleva `None` (`null` en JSON): se borra lo guardado y la
+celda vuelve a seguir a la política, también si después cambia su valor por defecto. La matriz
+marca con `overridden` las celdas que la persona cambió y puede restablecer; una bloqueada nunca
+lo está.
+
+```python
+changes = validate_patch(policy, {"activity": {"email": None}}, disponibles)
+# (Change(category='activity', channel='email', enabled=None),)
+await preferences.save_changes("user-7", changes)
+```
+
+## Probar tu integración
+
+`RecordingChannel` es un canal que no entrega: anota cada aviso que le llega y contesta lo que le
+pidas. Se pone en lugar del canal real, con el `Notifier` de verdad y los almacenes en memoria, así
+el test pasa por la política, las preferencias, la deduplicación y el horario de no molestar:
+
+```python
+from campanita.channels import RecordingChannel
+from campanita.ports import DeliveryResult
+
+email = RecordingChannel("email")  # contesta `sent`
+caido = RecordingChannel("email", respond=DeliveryResult("failed", error="caído"))
+notifier = Notifier(
+    policy=policy, catalog=catalog, store=MemoryStore(), preferences=MemoryPreferenceStore(), channels=[email]
+)
+
+await notifier.notify({"type": "comments.new", "recipient_id": "user-7", "payload": {"author": "Ana"}})
+assert [n.type for n in email.sent_to("user-7")] == ["comments.new"]
+assert not email.sent_to("user-8")
+```
+
+`respond` también puede ser una función del aviso al resultado. `received` tiene todo lo que llegó,
+en orden, y `clear()` lo olvida.
+
 ## El recorrido completo
 
 `Notifier` junta todo: arma el aviso, lo guarda, lee las preferencias de esa persona y lo entrega
@@ -183,7 +302,9 @@ notifier = Notifier(
     policy=policy, catalog=catalog, store=store, preferences=preferences, channels=[Consola()]
 )
 
-result = await notifier.notify({"type": "comments.new", "recipient_id": "user-7", "payload": {...}})
+result = await notifier.notify(
+    {"type": "comments.new", "recipient_id": "user-7", "payload": {"author": "Ana"}}
+)
 result.created  # False si la dedupe_key ya existía: no se vuelve a entregar
 result.deliveries  # {'email': DeliveryResult(outcome='sent', ...)}
 ```
@@ -213,7 +334,7 @@ Un canal que no está disponible no se intenta, aunque la política lo tenga blo
 ### Entregar un aviso ya guardado
 
 Cuando el aviso lo guardó otro, por ejemplo un trigger de la base, o cuando hay que reintentar una
-entrega que falló, `deliver` hace sólo la entrega, sin guardar nada:
+entrega a mano, `deliver` hace sólo la entrega, sin guardar nada:
 
 ```python
 deliveries = await notifier.deliver(aviso)  # {'email': DeliveryResult(outcome='sent', ...)}
@@ -221,6 +342,48 @@ deliveries = await notifier.deliver(aviso)  # {'email': DeliveryResult(outcome='
 
 Usa las preferencias, la disponibilidad y el horario de no molestar del momento de la llamada.
 No mira la `dedupe_key`: cada llamada intenta los canales otra vez.
+
+### Registro de entregas y reintentos
+
+Con un registro de entregas, queda anotado qué pasó con cada aviso en cada canal. Con una
+secuencia de esperas, lo que falló se reintenta. Las dos cosas son opcionales, y la secuencia la
+elegís vos: campanita no trae una.
+
+```python
+from campanita.stores import SqliteDeliveryLog  # o MemoryDeliveryLog, PostgresDeliveryLog
+
+log = SqliteDeliveryLog(conexion)
+log.create_schema()
+notifier = Notifier(..., delivery_log=log, retry_delays_ms=[60_000, 600_000, 3_600_000])
+
+# Desde el proceso periódico que ya tengas:
+for r in await notifier.retry_due(now=datetime.now(UTC), limit=100, lease_ms=60_000):
+    print(r.notification_id, r.channel, r.result.outcome)
+
+await log.list_entries(aviso.id)  # qué pasó en cada canal, con intentos y próximo intento
+```
+
+- **Sólo se reintenta lo que contestó `failed`.** `sent`, `expired` y `skipped` son finales. Con
+  tres esperas, una entrega se intenta como mucho cuatro veces.
+- **El reintento usa las reglas de ahora**: si la persona apagó el canal, queda `skipped`; si está
+  en no molestar, `silenced`; si el aviso venció o se borró, `skipped`.
+- **Dos procesos no reintentan lo mismo.** `retry_due` reclama cada entrada por `lease_ms`; si el
+  proceso se cae, vuelve a tocar cuando vence el reclamo.
+- `deliver` también anota, y suma un intento.
+
+### Entrega diferida
+
+Con `dispatch`, `notify` guarda el aviso y te lo pasa en lugar de entregarlo: lo encolás y la
+entrega la hace tu proceso, con `deliver`. Sólo se despacha lo que se creó; un repetido no.
+
+```python
+notifier = Notifier(..., dispatch=lambda aviso: cola.put(aviso.id))
+result = await notifier.notify(evento)  # result.dispatched es True; result.deliveries, vacío
+
+# En el proceso que atiende la cola:
+aviso = await store.get(id, recipient_id)
+await notifier.deliver(aviso)
+```
 
 ### Avisos para un grupo
 
@@ -322,6 +485,7 @@ app.mount(
 | `GET /unread-count?scope&cap` | el contador, con `capped` para mostrar `99+` |
 | `POST /feed/{id}/read` | marca uno |
 | `POST /feed/read-all` | marca hasta lo que la persona vio (`before`) |
+| `DELETE /feed/{id}` | borra uno |
 | `GET` / `PATCH /preferences?scope` | la matriz de preferencias y su cambio |
 | `GET` / `PUT /quiet-hours` | el horario de no molestar |
 
@@ -332,6 +496,32 @@ app.mount(
 - **Es una aplicación entera**: lo que no es del contrato contesta `404`. Respeta `root_path`,
   así que funciona montada en cualquier prefijo.
 - El contrato no autentica ni limita el ritmo de pedidos: eso va en tu aplicación.
+
+### Al instante
+
+Con una **señal**, `InboxApp` sirve además `GET /events`, un flujo de Server-Sent Events con el
+contador: la interfaz se entera apenas llega un aviso o se marca uno como leído en otra pestaña,
+sin preguntar cada tanto.
+
+```python
+from campanita.signals import MemorySignal, PostgresSignal
+
+signal = MemorySignal()  # un solo proceso
+# Varios procesos con una base compartida: LISTEN/NOTIFY, con una conexión propia para escuchar.
+signal = PostgresSignal(await psycopg.AsyncConnection.connect(url, autocommit=True), pool)
+await signal.start()
+
+notifier = Notifier(..., signal=signal)  # cada aviso nuevo avisa
+app.mount("/api/avisos", InboxApp(..., signal=signal, retry_ms=5_000, keepalive_ms=25_000))
+```
+
+- **El flujo manda el estado, no lo que pasó**: el contador al abrir y cada vez que cambia. Al
+  reconectar no hay nada que reenviar.
+- `retry_ms` le dice al navegador cuánto esperar para reconectar; `keepalive_ms`, cada cuánto
+  mandar un comentario para que un proxy no corte la conexión. Los dos son opcionales y sin valor
+  por defecto.
+- Marcar como leído y borrar por HTTP publican en la señal. Lo que vence no publica: se nota la
+  próxima vez que se cuenta.
 
 `campanita.http` también trae los ayudantes del cable (`encode_cursor`, `decode_cursor`,
 `to_iso`, `from_iso`, `item_to_wire`), para quien escriba el adaptador de otro framework.

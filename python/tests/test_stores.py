@@ -13,12 +13,19 @@ from typing import Any
 import pytest
 
 from campanita import Change, Draft, FeedQuery, StoreError
-from campanita.conformance import run_preference_vector, run_quiet_hours_vector, run_store_vector
+from campanita.conformance import (
+    run_delivery_log_vector,
+    run_preference_vector,
+    run_quiet_hours_vector,
+    run_store_vector,
+)
 from campanita.ports import NotificationStore, PreferenceStore, QuietHoursStore
 from campanita.stores import (
+    MemoryDeliveryLog,
     MemoryPreferenceStore,
     MemoryQuietHoursStore,
     MemoryStore,
+    SqliteDeliveryLog,
     SqlitePreferenceStore,
     SqliteQuietHoursStore,
     SqliteStore,
@@ -35,6 +42,26 @@ def sqlite_store() -> SqliteStore:
 
 
 STORES: dict[str, Callable[[], NotificationStore]] = {"memory": MemoryStore, "sqlite": sqlite_store}
+
+
+def sqlite_log() -> SqliteDeliveryLog:
+    log = SqliteDeliveryLog(sqlite3.connect(":memory:", isolation_level=None))
+    log.create_schema()
+    return log
+
+
+LOGS: dict[str, Callable[[], Any]] = {"memory": MemoryDeliveryLog, "sqlite": sqlite_log}
+LOG_VECTORS = sorted((Path(__file__).resolve().parents[2] / "spec" / "vectors" / "registro").glob("*.json"))
+
+
+def test_hay_secuencias_del_registro() -> None:
+    assert len(LOG_VECTORS) >= 2
+
+
+@pytest.mark.parametrize("make_log", LOGS.values(), ids=LOGS.keys())
+@pytest.mark.parametrize("path", LOG_VECTORS, ids=lambda p: p.stem)
+def test_secuencia_del_registro(path: Path, make_log: Callable[[], Any]) -> None:
+    asyncio.run(run_delivery_log_vector(json.loads(path.read_text(encoding="utf-8")), make_log))
 
 
 def test_hay_secuencias() -> None:
@@ -275,3 +302,36 @@ def test_sqlite_el_horario_lo_ve_otra_conexion(tmp_path: Path) -> None:
 def test_sqlite_el_nombre_de_la_tabla_de_horarios_se_valida() -> None:
     with pytest.raises(ValueError, match="identificador"):
         SqliteQuietHoursStore(sqlite3.connect(":memory:"), table="x; DROP TABLE y")
+
+
+def test_sqlite_agrega_el_vencimiento_a_una_tabla_vieja() -> None:
+    async def run() -> None:
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        # La tabla como la creaba la versión anterior, con un aviso guardado.
+        db.executescript(
+            """
+            CREATE TABLE campanita_notifications (
+                id TEXT PRIMARY KEY, recipient_id TEXT NOT NULL, type TEXT NOT NULL,
+                category TEXT NOT NULL, title TEXT NOT NULL, body TEXT, action_url TEXT,
+                payload TEXT NOT NULL, scope TEXT, dedupe_key TEXT,
+                created_at_ms INTEGER NOT NULL, read_at_ms INTEGER
+            );
+            INSERT INTO campanita_notifications VALUES
+                ('viejo', 'ana', 'nota', 'activity', 'Aviso', NULL, NULL, '{}', NULL, NULL, 1000, NULL);
+            """
+        )
+        store = SqliteStore(db)
+        store.create_schema()
+        store.create_schema()  # dos veces no rompe nada
+        at = datetime(2026, 1, 1, tzinfo=UTC)
+        await store.add(
+            Draft("ana", "nota", "activity", "Nuevo", None, None, {}, None, None),
+            id="nuevo",
+            created_at=at,
+            expires_at=at + timedelta(seconds=10),
+        )
+        page = await store.list_feed(FeedQuery("ana", limit=10, now=at + timedelta(seconds=10)))
+        assert [item.id for item in page.items] == ["viejo"]
+        assert page.items[0].expires_at is None
+
+    asyncio.run(run())

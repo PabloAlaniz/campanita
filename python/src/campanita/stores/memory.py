@@ -21,6 +21,7 @@ from .._inbox import (
 )
 from .._quiet import QuietHours
 from .._types import Change, Overrides
+from ..ports import DeliveryEntry
 
 
 class MemoryStore:
@@ -30,7 +31,9 @@ class MemoryStore:
         self._by_id: dict[str, Notification] = {}
         self._by_key: dict[tuple[str, str], str] = {}
 
-    async def add(self, draft: Draft, *, id: str, created_at: datetime) -> AddResult:
+    async def add(
+        self, draft: Draft, *, id: str, created_at: datetime, expires_at: datetime | None = None
+    ) -> AddResult:
         if draft.dedupe_key is not None:
             existing = self._by_key.get((draft.recipient_id, draft.dedupe_key))
             if existing is not None:
@@ -39,7 +42,7 @@ class MemoryStore:
             raise StoreError("duplicate_id")
         # Una copia profunda: lo guardado no cambia si quien llama toca su payload.
         stored = replace(
-            Notification.from_draft(draft, id=id, created_at=created_at),
+            Notification.from_draft(draft, id=id, created_at=created_at, expires_at=expires_at),
             payload=copy.deepcopy(dict(draft.payload)),
         )
         self._by_id[id] = stored
@@ -51,7 +54,7 @@ class MemoryStore:
         limit = check_limit(query.limit)
         rows = [
             item
-            for item in self._visible(query.recipient_id, query.scope)
+            for item in self._visible(query.recipient_id, query.scope, query.now)
             if (not query.unread_only or item.read_at is None)
             and (query.category is None or item.category == query.category)
         ]
@@ -67,15 +70,22 @@ class MemoryStore:
         )
 
     async def count_unread(
-        self, recipient_id: str, *, scope: str | None = None, cap: int | None = None
+        self,
+        recipient_id: str,
+        *,
+        scope: str | None = None,
+        cap: int | None = None,
+        now: datetime | None = None,
     ) -> int:
         cap = check_cap(cap)
-        total = sum(1 for item in self._visible(recipient_id, scope) if item.read_at is None)
+        total = sum(1 for item in self._visible(recipient_id, scope, now) if item.read_at is None)
         return total if cap is None else min(total, cap)
 
     async def mark_read(self, id: str, recipient_id: str, read_at: datetime) -> bool:
         item = self._by_id.get(id)
         if item is None or item.recipient_id != recipient_id or item.read_at is not None:
+            return False
+        if item.expired(read_at):
             return False
         self._by_id[id] = replace(item, read_at=from_ms(to_ms(read_at)))
         return True
@@ -91,7 +101,7 @@ class MemoryStore:
     ) -> int:
         cut, at = to_ms(before), from_ms(to_ms(read_at))
         changed = 0
-        for item in self._visible(recipient_id, scope):
+        for item in self._visible(recipient_id, scope, read_at):
             if item.read_at is not None or to_ms(item.created_at) >= cut:
                 continue
             if category is not None and item.category != category:
@@ -100,11 +110,44 @@ class MemoryStore:
             changed += 1
         return changed
 
-    def _visible(self, recipient_id: str, scope: str | None) -> list[Notification]:
+    async def get(self, id: str, recipient_id: str) -> Notification | None:
+        item = self._by_id.get(id)
+        if item is None or item.recipient_id != recipient_id:
+            return None
+        return replace(item, payload=copy.deepcopy(dict(item.payload)))
+
+    async def delete(self, id: str, recipient_id: str) -> bool:
+        item = self._by_id.get(id)
+        if item is None or item.recipient_id != recipient_id:
+            return False
+        self._forget(item)
+        return True
+
+    async def purge(self, *, now: datetime, limit: int) -> int:
+        limit = check_limit(limit)
+        due = sorted(
+            (item for item in self._by_id.values() if item.expired(now)),
+            # `expired` ya garantiza que tiene `expires_at`.
+            key=lambda item: (to_ms(item.expires_at or now), item.id),
+        )[:limit]
+        for item in due:
+            self._forget(item)
+        return len(due)
+
+    def _forget(self, item: Notification) -> None:
+        del self._by_id[item.id]
+        if item.dedupe_key is not None:
+            self._by_key.pop((item.recipient_id, item.dedupe_key), None)
+
+    def _visible(
+        self, recipient_id: str, scope: str | None, now: datetime | None = None
+    ) -> list[Notification]:
         return [
             item
             for item in self._by_id.values()
-            if item.recipient_id == recipient_id and (scope is None or item.scope in (None, scope))
+            if item.recipient_id == recipient_id
+            and (scope is None or item.scope in (None, scope))
+            and not item.expired(now)
         ]
 
 
@@ -144,4 +187,51 @@ class MemoryPreferenceStore:
             return
         mine = self._cells.setdefault((recipient_id, scope), {})
         for change in changes:
-            mine.setdefault(change.category, {})[change.channel] = change.enabled
+            if change.enabled is None:
+                cells = mine.get(change.category)
+                if cells is not None:
+                    cells.pop(change.channel, None)
+                    if not cells:
+                        del mine[change.category]
+            else:
+                mine.setdefault(change.category, {})[change.channel] = change.enabled
+
+
+class MemoryDeliveryLog:
+    """El registro de entregas, en el proceso."""
+
+    def __init__(self) -> None:
+        self._entries: dict[tuple[str, str], DeliveryEntry] = {}
+        self._claims: dict[tuple[str, str], int] = {}
+
+    async def save(self, entry: DeliveryEntry) -> None:
+        key = (entry.notification_id, entry.channel)
+        self._entries[key] = replace(
+            entry,
+            last_attempt_at=from_ms(to_ms(entry.last_attempt_at)),
+            next_attempt_at=None if entry.next_attempt_at is None else from_ms(to_ms(entry.next_attempt_at)),
+        )
+        self._claims.pop(key, None)
+
+    async def list_entries(self, notification_id: str) -> list[DeliveryEntry]:
+        # `str` se compara por punto de código, que es el orden que pide el spec.
+        return [self._entries[key] for key in sorted(self._entries) if key[0] == notification_id]
+
+    async def due(self, *, now: datetime, limit: int, claim_until: datetime) -> list[DeliveryEntry]:
+        limit = check_limit(limit)
+        at = to_ms(now)
+        found = sorted(
+            (
+                entry
+                for key, entry in self._entries.items()
+                if entry.outcome == "failed"
+                and entry.next_attempt_at is not None
+                and to_ms(entry.next_attempt_at) <= at
+                and self._claims.get(key, at) <= at
+            ),
+            key=lambda e: (to_ms(e.next_attempt_at or now), e.notification_id, e.channel),
+        )[:limit]
+        until = to_ms(claim_until)
+        for entry in found:
+            self._claims[(entry.notification_id, entry.channel)] = until
+        return found

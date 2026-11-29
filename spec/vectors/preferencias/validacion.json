@@ -405,10 +405,167 @@
    }
   },
   {
-   "note": "el valor no es un booleano: nulo",
+   "note": "`null` restablece la celda: el cambio lleva `enabled: null`",
    "patch": {
     "activity": {
      "email": null
+    }
+   },
+   "available": [
+    "email",
+    "push"
+   ],
+   "expect": {
+    "ok": true,
+    "changes": [
+     {
+      "category": "activity",
+      "channel": "email",
+      "enabled": null
+     }
+    ]
+   }
+  },
+  {
+   "note": "restablecer y cambiar en un mismo pedido",
+   "patch": {
+    "activity": {
+     "email": null,
+     "push": false
+    },
+    "digest": {
+     "email": null
+    }
+   },
+   "available": [
+    "email",
+    "push"
+   ],
+   "expect": {
+    "ok": true,
+    "changes": [
+     {
+      "category": "activity",
+      "channel": "email",
+      "enabled": null
+     },
+     {
+      "category": "activity",
+      "channel": "push",
+      "enabled": false
+     },
+     {
+      "category": "digest",
+      "channel": "email",
+      "enabled": null
+     }
+    ]
+   }
+  },
+  {
+   "note": "restablecer una celda bloqueada da `locked`",
+   "patch": {
+    "security": {
+     "email": null
+    }
+   },
+   "available": [
+    "email",
+    "push"
+   ],
+   "expect": {
+    "ok": false,
+    "error": {
+     "category": "security",
+     "channel": "email",
+     "reason": "locked"
+    }
+   }
+  },
+  {
+   "note": "restablecer `inapp` da `locked`",
+   "patch": {
+    "activity": {
+     "inapp": null
+    }
+   },
+   "available": [
+    "email",
+    "push"
+   ],
+   "expect": {
+    "ok": false,
+    "error": {
+     "category": "activity",
+     "channel": "inapp",
+     "reason": "locked"
+    }
+   }
+  },
+  {
+   "note": "restablecer un canal no disponible da `unavailable`",
+   "patch": {
+    "activity": {
+     "push": null
+    }
+   },
+   "available": [
+    "email"
+   ],
+   "expect": {
+    "ok": false,
+    "error": {
+     "category": "activity",
+     "channel": "push",
+     "reason": "unavailable"
+    }
+   }
+  },
+  {
+   "note": "restablecer un canal que la categoría no tiene",
+   "patch": {
+    "activity": {
+     "sms": null
+    }
+   },
+   "available": [
+    "email",
+    "push"
+   ],
+   "expect": {
+    "ok": false,
+    "error": {
+     "category": "activity",
+     "channel": "sms",
+     "reason": "unknown_channel"
+    }
+   }
+  },
+  {
+   "note": "restablecer en una categoría desconocida",
+   "patch": {
+    "marketing": {
+     "email": null
+    }
+   },
+   "available": [
+    "email",
+    "push"
+   ],
+   "expect": {
+    "ok": false,
+    "error": {
+     "category": "marketing",
+     "channel": null,
+     "reason": "unknown_category"
+    }
+   }
+  },
+  {
+   "note": "el valor no es un booleano: lista",
+   "patch": {
+    "activity": {
+     "email": []
     }
    },
    "available": [

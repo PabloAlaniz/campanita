@@ -3,6 +3,7 @@ import {
   byCodePoint,
   checkCap,
   checkLimit,
+  isExpired,
   StoreError,
   toMs,
   type AddResult,
@@ -12,7 +13,7 @@ import {
 } from '../core/inbox.js';
 import type { QuietHours } from '../core/quiet.js';
 import type { Change, Draft, Overrides } from '../core/types.js';
-import type { NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
+import type { DeliveryEntry, DeliveryLogStore, NotificationStore, PreferenceStore, QuietHoursStore } from '../ports.js';
 
 /** Todo vive en el proceso y se pierde al terminar. */
 export class MemoryStore implements NotificationStore {
@@ -20,7 +21,7 @@ export class MemoryStore implements NotificationStore {
   /** Persona → clave → identificador. Dos niveles: ningún separador puede chocar. */
   readonly #byKey = new Map<string, Map<string, string>>();
 
-  async add(draft: Draft, options: { id: string; createdAt: Date }): Promise<AddResult> {
+  async add(draft: Draft, options: { id: string; createdAt: Date; expiresAt?: Date | null }): Promise<AddResult> {
     const keys = this.#byKey.get(draft.recipientId);
     if (draft.dedupeKey !== null) {
       const existing = keys?.get(draft.dedupeKey);
@@ -37,6 +38,8 @@ export class MemoryStore implements NotificationStore {
       id: options.id,
       createdAt: new Date(toMs(options.createdAt)),
       readAt: null,
+      expiresAt: options.expiresAt == null ? null : new Date(toMs(options.expiresAt)),
+      locale: draft.locale ?? null,
     };
     this.#byId.set(stored.id, stored);
     if (draft.dedupeKey !== null) {
@@ -49,7 +52,7 @@ export class MemoryStore implements NotificationStore {
   async listFeed(query: FeedQuery): Promise<FeedPage> {
     const limit = checkLimit(query.limit);
     const category = query.category ?? null;
-    let rows = this.#visible(query.recipientId, query.scope ?? null).filter(
+    let rows = this.#visible(query.recipientId, query.scope ?? null, query.now).filter(
       (item) => (!query.unreadOnly || item.readAt === null) && (category === null || item.category === category),
     );
     rows.sort((a, b) => -compare(a, b));
@@ -69,16 +72,19 @@ export class MemoryStore implements NotificationStore {
 
   async countUnread(
     recipientId: string,
-    options: { scope?: string | null; cap?: number | null } = {},
+    options: { scope?: string | null; cap?: number | null; now?: Date | null } = {},
   ): Promise<number> {
     const cap = checkCap(options.cap);
-    const total = this.#visible(recipientId, options.scope ?? null).filter((item) => item.readAt === null).length;
+    const total = this.#visible(recipientId, options.scope ?? null, options.now).filter(
+      (item) => item.readAt === null,
+    ).length;
     return cap === null ? total : Math.min(total, cap);
   }
 
   async markRead(id: string, recipientId: string, readAt: Date): Promise<boolean> {
     const item = this.#byId.get(id);
     if (item === undefined || item.recipientId !== recipientId || item.readAt !== null) return false;
+    if (isExpired(item, readAt)) return false;
     this.#byId.set(id, { ...item, readAt: new Date(toMs(readAt)) });
     return true;
   }
@@ -91,7 +97,7 @@ export class MemoryStore implements NotificationStore {
     const at = toMs(options.readAt);
     const category = options.category ?? null;
     let changed = 0;
-    for (const item of this.#visible(recipientId, options.scope ?? null)) {
+    for (const item of this.#visible(recipientId, options.scope ?? null, options.readAt)) {
       if (item.readAt !== null || item.createdAt.getTime() >= cut) continue;
       if (category !== null && item.category !== category) continue;
       this.#byId.set(item.id, { ...item, readAt: new Date(at) });
@@ -100,9 +106,39 @@ export class MemoryStore implements NotificationStore {
     return changed;
   }
 
-  #visible(recipientId: string, scope: string | null): Notification[] {
+  async get(id: string, recipientId: string): Promise<Notification | null> {
+    const item = this.#byId.get(id);
+    return item === undefined || item.recipientId !== recipientId ? null : copy(item);
+  }
+
+  async delete(id: string, recipientId: string): Promise<boolean> {
+    const item = this.#byId.get(id);
+    if (item === undefined || item.recipientId !== recipientId) return false;
+    this.#forget(item);
+    return true;
+  }
+
+  async purge(options: { now: Date; limit: number }): Promise<number> {
+    const limit = checkLimit(options.limit);
+    const due = [...this.#byId.values()]
+      .filter((item) => isExpired(item, options.now))
+      .sort((a, b) => a.expiresAt!.getTime() - b.expiresAt!.getTime() || byCodePoint(a.id, b.id))
+      .slice(0, limit);
+    for (const item of due) this.#forget(item);
+    return due.length;
+  }
+
+  #forget(item: Notification): void {
+    this.#byId.delete(item.id);
+    if (item.dedupeKey !== null) this.#byKey.get(item.recipientId)?.delete(item.dedupeKey);
+  }
+
+  #visible(recipientId: string, scope: string | null, now?: Date | null): Notification[] {
     return [...this.#byId.values()].filter(
-      (item) => item.recipientId === recipientId && (scope === null || item.scope === null || item.scope === scope),
+      (item) =>
+        item.recipientId === recipientId &&
+        (scope === null || item.scope === null || item.scope === scope) &&
+        !isExpired(item, now),
     );
   }
 }
@@ -118,6 +154,7 @@ function copy(item: Notification): Notification {
     payload: structuredClone(item.payload),
     createdAt: new Date(item.createdAt),
     readAt: item.readAt === null ? null : new Date(item.readAt),
+    expiresAt: item.expiresAt == null ? null : new Date(item.expiresAt),
   };
 }
 
@@ -151,7 +188,13 @@ export class MemoryPreferenceStore implements PreferenceStore {
     const scopes = getOrCreate(this.#cells, recipientId);
     const categories = getOrCreate(scopes, options.scope ?? null);
     for (const change of changes) {
-      getOrCreate(categories, change.category).set(change.channel, change.enabled);
+      if (change.enabled === null) {
+        const cells = categories.get(change.category);
+        cells?.delete(change.channel);
+        if (cells?.size === 0) categories.delete(change.category);
+      } else {
+        getOrCreate(categories, change.category).set(change.channel, change.enabled);
+      }
     }
   }
 }
@@ -176,4 +219,59 @@ function getOrCreate<K, IK, IV>(map: Map<K, Map<IK, IV>>, key: K): Map<IK, IV> {
     map.set(key, inner);
   }
   return inner;
+}
+
+/** El registro de entregas, en el proceso. */
+export class MemoryDeliveryLog implements DeliveryLogStore {
+  /** Aviso → canal → entrada. Dos niveles: ningún separador puede chocar. */
+  readonly #entries = new Map<string, Map<string, DeliveryEntry>>();
+  readonly #claims = new Map<string, Map<string, number>>();
+
+  async save(entry: DeliveryEntry): Promise<void> {
+    getOrCreate(this.#entries, entry.notificationId).set(entry.channel, copyEntry(entry));
+    this.#claims.get(entry.notificationId)?.delete(entry.channel);
+  }
+
+  async list(notificationId: string): Promise<DeliveryEntry[]> {
+    const mine = this.#entries.get(notificationId);
+    if (mine === undefined) return [];
+    return [...mine.values()].sort((a, b) => byCodePoint(a.channel, b.channel)).map(copyEntry);
+  }
+
+  async due(options: { now: Date; limit: number; claimUntil: Date }): Promise<DeliveryEntry[]> {
+    const limit = checkLimit(options.limit);
+    const at = toMs(options.now);
+    const found: DeliveryEntry[] = [];
+    for (const [notificationId, byChannel] of this.#entries) {
+      for (const entry of byChannel.values()) {
+        const claimed = this.#claims.get(notificationId)?.get(entry.channel);
+        if (
+          entry.outcome === 'failed' &&
+          entry.nextAttemptAt !== null &&
+          entry.nextAttemptAt.getTime() <= at &&
+          (claimed === undefined || claimed <= at)
+        ) {
+          found.push(entry);
+        }
+      }
+    }
+    found.sort(
+      (a, b) =>
+        a.nextAttemptAt!.getTime() - b.nextAttemptAt!.getTime() ||
+        byCodePoint(a.notificationId, b.notificationId) ||
+        byCodePoint(a.channel, b.channel),
+    );
+    const picked = found.slice(0, limit);
+    const until = toMs(options.claimUntil);
+    for (const entry of picked) getOrCreate(this.#claims, entry.notificationId).set(entry.channel, until);
+    return picked.map(copyEntry);
+  }
+}
+
+function copyEntry(entry: DeliveryEntry): DeliveryEntry {
+  return {
+    ...entry,
+    lastAttemptAt: new Date(toMs(entry.lastAttemptAt)),
+    nextAttemptAt: entry.nextAttemptAt === null ? null : new Date(toMs(entry.nextAttemptAt)),
+  };
 }

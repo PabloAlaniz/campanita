@@ -89,7 +89,9 @@ def test_el_catalogo_es_inmutable_y_no_se_construye_a_mano() -> None:
 def test_el_error_de_catalogo_dice_donde() -> None:
     with pytest.raises(InvalidCatalog, match=r"comments\.new: `category` tiene que ser una categoría"):
         parse_catalog({"comments.new": {"category": "marketing", "title": "x"}}, parse_policy(RAW))
-    with pytest.raises(InvalidCatalog, match=r"comments\.new: llave de cierre suelta en la posición 4"):
+    with pytest.raises(
+        InvalidCatalog, match=r"comments\.new: `title`: llave de cierre suelta en la posición 4"
+    ):
         parse_catalog({"comments.new": {"category": "activity", "title": "Hola}"}}, parse_policy(RAW))
 
 

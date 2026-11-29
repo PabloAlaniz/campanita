@@ -35,7 +35,7 @@ resolveChannels(policy, 'security', { security: { email: false } }, disponibles)
 // ['email']: seguridad está bloqueada, el override no la apaga
 
 effectiveMatrix(policy, overrides, disponibles)['activity']?.['push'];
-// { enabled: false, locked: true }: push todavía no está disponible
+// { enabled: false, locked: true, overridden: false }: push todavía no está disponible
 
 validatePatch(policy, { activity: { email: false } }, disponibles);
 // [{ category: 'activity', channel: 'email', enabled: false }]
@@ -77,6 +77,56 @@ servicio; el aviso armado usa los de TypeScript (`recipientId`, `dedupeKey`).
 
 Las plantillas sólo reemplazan `{variables}` por texto o enteros. No hay formatos ni expresiones:
 lo que hacen es igual en todos los lenguajes.
+
+### Idiomas
+
+Un texto del catálogo puede ser un objeto de idioma a plantilla. Un tipo traducido declara su
+`default_locale`, el que vale cuando la persona no habla ninguno de los suyos: campanita no elige
+uno.
+
+```ts
+const catalog = parseCatalog(
+  {
+    'comments.new': {
+      category: 'activity',
+      title: { es: '{author} comentó', en: '{author} commented' },
+      default_locale: 'es',
+    },
+  },
+  policy,
+);
+```
+
+El idioma se elige al armar el aviso, con la lista de idiomas de quien lo recibe, y el aviso se
+guarda ya redactado y con su `locale`. Los idiomas se comparan exactos: `es-AR` no es `es`, y no
+hay recortes de región ni reglas de plural. Si querés que `es-AR` caiga en `es`, ponelos los dos
+en la lista que devuelve tu función.
+
+```ts
+const notifier = new Notifier({ ..., locales: idiomasDe }); // tu función: (recipientId, scope) => ['en', 'es']
+buildNotification(catalog, evento, ['fr', 'en']).locale; // 'en'
+buildNotification(catalog, evento, ['fr']).locale; // 'es': el default_locale
+```
+
+En un aviso de grupo, cada copia se redacta en el idioma de su miembro.
+
+### Texto por canal
+
+Un tipo puede darle a un canal un título o un cuerpo propios. Lo que el canal no redefine es lo
+de la bandeja:
+
+```ts
+'comments.new': {
+  category: 'activity',
+  title: '{author} comentó en {document}',
+  channels: { sms: { title: '{author} comentó' } },
+}
+```
+
+El texto de cada canal se redacta al entregar, con el payload guardado. Si el evento no alcanza
+para algún canal, se rechaza al avisar; si después el catálogo cambia y un aviso viejo ya no se
+puede redactar, el canal recibe el texto de la bandeja: una entrega nunca falla por un texto.
+`renderForChannel(catalog, aviso, 'sms')` devuelve lo que recibiría un canal.
 
 ## La bandeja
 
@@ -163,6 +213,38 @@ un Postgres de verdad, por `pg` y por postgres.js.
 Para otra base, escribí un adaptador que cumpla `NotificationStore` y probalo con
 `runStoreVector`: ver [`docs/puertos.md`](../docs/puertos.md).
 
+### Vencimiento y borrado
+
+Un tipo del catálogo puede decir cuánto vive un aviso en la bandeja, en segundos. Sin
+`ttl_seconds`, el aviso no vence: campanita no elige una duración.
+
+```ts
+const catalog = parseCatalog(
+  { 'codes.sent': { category: 'security', title: 'Tu código es {code}', ttl_seconds: 600 } },
+  policy,
+);
+```
+
+`Notifier` guarda cuándo vence cada aviso (y sus copias, si es de grupo). Lo vencido no se lista
+ni se cuenta cuando la consulta lleva el instante (`listFeed({ ..., now })`,
+`countUnread(id, { now })`; la bandeja por HTTP lo pasa siempre), y no se marca como leído.
+Borrarlo es otra cosa, y lo decide quien integra:
+
+```ts
+await store.delete('n1', 'user-7'); // uno, de esa persona
+await store.purge({ now: new Date(), limit: 500 }); // lo vencido, por tandas
+```
+
+`purge` borra primero lo que venció antes y devuelve cuántos borró: se llama desde un cron (en
+Workers, un `scheduled`) hasta que devuelve menos que `limit`. Mientras un aviso vencido no se
+borra, su `dedupe_key` sigue contando como repetida.
+
+Una tabla creada con una versión anterior no tiene las columnas del vencimiento y del idioma:
+`createSchema()` se las agrega. Si las tablas las crea tu migración, sumá
+`ALTER TABLE campanita_notifications ADD COLUMN expires_at_ms INTEGER` (en Postgres, `BIGINT`),
+`ADD COLUMN locale TEXT` y el índice `_exp` de `d1Schema()` o `postgresSchema()`. El registro de
+entregas es una tabla nueva, `campanita_deliveries`.
+
 ## Las preferencias guardadas
 
 Lo que cambió cada persona va a un almacén de preferencias. El recorrido completo de una pantalla
@@ -180,6 +262,37 @@ const saved = await preferences.getOverrides('user-7');
 effectiveMatrix(policy, saved, disponibles); // lo que muestra la pantalla
 resolveChannels(policy, 'activity', saved, disponibles); // por dónde sale el próximo aviso
 ```
+
+Para **restablecer** una celda, el pedido lleva `null`: se borra lo guardado y la celda vuelve a
+seguir a la política, también si después cambia su valor por defecto. La matriz marca con
+`overridden` las celdas que la persona cambió y puede restablecer; una bloqueada nunca lo está.
+
+```ts
+validatePatch(policy, { activity: { email: null } }, disponibles);
+// [{ category: 'activity', channel: 'email', enabled: null }]
+```
+
+## Probar tu integración
+
+`RecordingChannel` es un canal que no entrega: anota cada aviso que le llega y contesta lo que le
+pidas. Se pone en lugar del canal real, con el `Notifier` de verdad y los almacenes en memoria, así
+el test pasa por la política, las preferencias, la deduplicación y el horario de no molestar:
+
+```ts
+import { MemoryPreferenceStore, MemoryStore, Notifier, RecordingChannel } from 'campanita';
+
+const email = new RecordingChannel('email'); // contesta `sent`
+const caido = new RecordingChannel('email', { respond: { outcome: 'failed', error: 'caído' } });
+const notifier = new Notifier({
+  policy, catalog, store: new MemoryStore(), preferences: new MemoryPreferenceStore(), channels: [email],
+});
+
+await notifier.notify({ type: 'comments.new', recipient_id: 'user-7', payload: { author: 'Ana' } });
+expect(email.sentTo('user-7').map((n) => n.type)).toEqual(['comments.new']);
+```
+
+`respond` también puede ser una función del aviso al resultado. `received` tiene todo lo que llegó,
+en orden, y `clear()` lo olvida.
 
 ## El recorrido completo
 
@@ -225,7 +338,7 @@ Un canal que no está disponible no se intenta, aunque la política lo tenga blo
 ### Entregar un aviso ya guardado
 
 Cuando el aviso lo guardó otro, por ejemplo un trigger de la base, o cuando hay que reintentar una
-entrega que falló, `deliver` hace sólo la entrega, sin guardar nada:
+entrega a mano, `deliver` hace sólo la entrega, sin guardar nada:
 
 ```ts
 const deliveries = await notifier.deliver(aviso); // Map { 'email' => { outcome: 'sent' } }
@@ -233,6 +346,48 @@ const deliveries = await notifier.deliver(aviso); // Map { 'email' => { outcome:
 
 Usa las preferencias, la disponibilidad y el horario de no molestar del momento de la llamada.
 No mira la `dedupe_key`: cada llamada intenta los canales otra vez.
+
+### Registro de entregas y reintentos
+
+Con un registro de entregas, queda anotado qué pasó con cada aviso en cada canal. Con una
+secuencia de esperas, lo que falló se reintenta. Las dos cosas son opcionales, y la secuencia la
+elegís vos: campanita no trae una.
+
+```ts
+import { D1DeliveryLog } from 'campanita'; // o MemoryDeliveryLog, PostgresDeliveryLog
+
+const log = new D1DeliveryLog(env.DB); // la tabla: `await log.createSchema()` o `d1Schema()` en una migración
+const notifier = new Notifier({ ..., deliveryLog: log, retryDelaysMs: [60_000, 600_000, 3_600_000] });
+
+// Desde un cron (en Workers, un `scheduled`):
+for (const r of await notifier.retryDue({ now: new Date(), limit: 100, leaseMs: 60_000 })) {
+  console.log(r.notificationId, r.channel, r.result.outcome);
+}
+
+await log.list(aviso.id); // qué pasó en cada canal, con intentos y próximo intento
+```
+
+- **Sólo se reintenta lo que contestó `failed`.** `sent`, `expired` y `skipped` son finales. Con
+  tres esperas, una entrega se intenta como mucho cuatro veces.
+- **El reintento usa las reglas de ahora**: si la persona apagó el canal, queda `skipped`; si está
+  en no molestar, `silenced`; si el aviso venció o se borró, `skipped`.
+- **Dos procesos no reintentan lo mismo.** `retryDue` reclama cada entrada por `leaseMs`; si el
+  proceso se cae, vuelve a tocar cuando vence el reclamo.
+- `deliver` también anota, y suma un intento.
+
+### Entrega diferida
+
+Con `dispatch`, `notify` guarda el aviso y te lo pasa en lugar de entregarlo: lo encolás y la
+entrega la hace tu proceso, con `deliver`. Sólo se despacha lo que se creó; un repetido no.
+
+```ts
+const notifier = new Notifier({ ..., dispatch: (aviso) => env.QUEUE.send({ id: aviso.id, to: aviso.recipientId }) });
+const result = await notifier.notify(evento); // result.dispatched es true; result.deliveries, vacío
+
+// En el consumidor de la cola:
+const aviso = await store.get(id, recipientId);
+if (aviso) await notifier.deliver(aviso);
+```
 
 ### Avisos para un grupo
 
@@ -501,6 +656,7 @@ app.all('/api/avisos/*', async (c) => (await inbox(c.req.raw)) ?? c.notFound());
 | `GET /unread-count?scope&cap` | el contador, con `capped` para mostrar `99+` |
 | `POST /feed/{id}/read` | marca uno |
 | `POST /feed/read-all` | marca hasta lo que la persona vio (`before`) |
+| `DELETE /feed/{id}` | borra uno |
 | `GET` / `PATCH /preferences?scope` | la matriz de preferencias y su cambio |
 | `GET` / `PUT /quiet-hours` | el horario de no molestar |
 
@@ -509,6 +665,36 @@ app.all('/api/avisos/*', async (c) => (await inbox(c.req.raw)) ?? c.notFound());
 - **`scope` es un filtro, no un permiso**: trae lo de ese ámbito más lo de cuenta. Si tu producto
   necesita que el ámbito sea uno de los de la persona, revisalo antes de llamar al adaptador.
 - El contrato no autentica ni limita el ritmo de pedidos: eso va en tu router.
+
+#### Al instante
+
+Con una **señal**, el adaptador sirve además `GET /events`, un flujo de Server-Sent Events con el
+contador: la interfaz se entera apenas llega un aviso o se marca uno como leído en otra pestaña,
+sin preguntar cada tanto.
+
+```ts
+import { fromPgClient, MemorySignal, PostgresSignal } from 'campanita';
+
+const signal = new MemorySignal(); // un solo proceso
+// Varios procesos con una base compartida: LISTEN/NOTIFY, con un cliente propio para escuchar.
+const listener = new pg.Client({ connectionString });
+await listener.connect();
+const shared = new PostgresSignal({ listen: fromPgClient(listener), db: pool });
+await shared.start(); // con postgres.js: `fromPostgresJsListen(sql)`
+
+const notifier = new Notifier({ ..., signal }); // cada aviso nuevo avisa
+const inbox = createInboxHandler({ ..., signal, retryMs: 5_000, keepaliveMs: 25_000 });
+```
+
+- **El flujo manda el estado, no lo que pasó**: el contador al abrir y cada vez que cambia. Al
+  reconectar no hay nada que reenviar.
+- `retryMs` le dice al navegador cuánto esperar para reconectar; `keepaliveMs`, cada cuánto
+  mandar un comentario para que un proxy no corte la conexión. Los dos son opcionales y sin valor
+  por defecto.
+- Marcar como leído y borrar por HTTP publican en la señal. Lo que vence no publica: se nota la
+  próxima vez que se cuenta.
+- En Workers con D1 no hay una señal entre isolates: ahí la interfaz sigue preguntando el
+  contador.
 
 ### En la interfaz: `campanita/client` y `campanita/react`
 
@@ -526,6 +712,8 @@ El store guarda la primera página y el contador. Mientras alguien lo escucha, p
 cada `pollMs` (una consulta barata) y vuelve a pedir la página sólo cuando el número cambia.
 `markRead` y `markAllRead` son optimistas y vuelven atrás si el servidor falla; `markAllRead`
 marca lo que la persona tiene a la vista, no lo que llegó después.
+El cliente también borra un aviso con `client.deleteItem(id)`. Lo vencido no aparece en la página
+ni en el contador: el servidor lo filtra con su hora.
 
 ```tsx
 import { useInbox } from 'campanita/react';
@@ -544,6 +732,19 @@ function Campana({ inbox }: { inbox: InboxStore }) {
     </Menu>
   );
 }
+```
+
+Con `live: true`, el store escucha `/events` en lugar de preguntar, y si el flujo se cierra vuelve
+a preguntar cada `pollMs`. Mientras pregunta, no lo hace con la pestaña oculta (y pregunta al
+volver), y si el servidor falla espera cada vez el doble, hasta `maxPollMs`:
+
+```ts
+const inbox = createInboxStore(client, {
+  live: true,
+  eventSource: (url) => new EventSource(url, { withCredentials: true }), // cookies a otro origen
+  pollMs: 30_000,
+  maxPollMs: 300_000,
+});
 ```
 
 React es una dependencia opcional: sólo la necesita `campanita/react`. El cliente y el store no

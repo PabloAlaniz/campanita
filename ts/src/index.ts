@@ -5,7 +5,7 @@
  * usuario. No conoce la base, el canal ni la superficie que muestra la
  * bandeja: eso son puertos.
  */
-export { buildNotification, parseCatalog } from './core/catalog.js';
+export { buildNotification, parseCatalog, renderForChannel } from './core/catalog.js';
 export { effectiveMatrix, resolveChannels, validatePatch } from './core/channels.js';
 export { parsePolicy } from './core/policy.js';
 export { InvalidQuietHoursError, isQuiet, localMinute, parseQuietHours } from './core/quiet.js';
@@ -29,9 +29,11 @@ export type {
   Matrix,
   MatrixCell,
   Overrides,
+  PreferencesPatch,
   Policy,
   RejectionReason,
   TemplateReason,
+  Text,
   TypeSpec,
   Audience,
 } from './core/types.js';
@@ -62,11 +64,13 @@ export type {
 export { PushChannel, renderPush, summarizePush } from './channels/push.js';
 export type { PushChannelOptions, PushDevice, PushMessage, PushTransport } from './channels/push.js';
 export { ApnsTransport } from './channels/apns.js';
+export { RecordingChannel } from './channels/recording.js';
+export type { RecordingChannelOptions, RecordingReply } from './channels/recording.js';
 export type { ApnsTarget, ApnsTransportOptions } from './channels/apns.js';
 export { WebPushTransport } from './channels/webpush.js';
 export type { WebPushTarget, WebPushTransportOptions } from './channels/webpush.js';
 export { InvalidChannelsError, Notifier } from './core/notify.js';
-export type { Member, NotifierOptions, NotifyResult } from './core/notify.js';
+export type { Member, NotifierOptions, NotifyResult, RetryResult } from './core/notify.js';
 export { StoreError } from './core/inbox.js';
 export type {
   AddResult,
@@ -77,30 +81,39 @@ export type {
   StoreReason,
 } from './core/inbox.js';
 export {
+  entryToWire,
   notificationToWire,
   quietHoursToWire,
   recipientFromVectorRequest,
+  runDeliveryLogVector,
   runHttpVector,
+  runSignalVector,
   runPreferenceVector,
   runQuietHoursVector,
   runStoreVector,
 } from './conformance.js';
 export type { HttpVectorSetup } from './conformance.js';
-export { MemoryPreferenceStore, MemoryQuietHoursStore, MemoryStore } from './stores/memory.js';
-export { D1PreferenceStore, D1QuietHoursStore, D1Store, d1Schema } from './stores/d1.js';
+export { MemoryDeliveryLog, MemoryPreferenceStore, MemoryQuietHoursStore, MemoryStore } from './stores/memory.js';
+export { D1DeliveryLog, D1PreferenceStore, D1QuietHoursStore, D1Store, d1Schema } from './stores/d1.js';
 export type { D1Like, D1StatementLike } from './stores/d1.js';
 export {
   fromPostgresJs,
+  PostgresDeliveryLog,
   PostgresPreferenceStore,
   PostgresQuietHoursStore,
   PostgresStore,
   postgresSchema,
 } from './stores/postgres.js';
 export type { PostgresJsLike, PostgresLike } from './stores/postgres.js';
+export { fromPgClient, fromPostgresJsListen, MemorySignal, PostgresSignal } from './signals.js';
+export type { PgClientLike, PostgresJsListenLike, PostgresListenLike } from './signals.js';
 export type {
   DeliveryChannel,
+  DeliveryEntry,
+  DeliveryLogStore,
   DeliveryOutcome,
   DeliveryResult,
+  InboxSignal,
   NotificationStore,
   PreferenceStore,
   QuietHoursStore,

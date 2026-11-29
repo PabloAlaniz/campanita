@@ -27,6 +27,7 @@ from .._inbox import (
 )
 from .._quiet import QuietHours
 from .._types import Change, Overrides
+from ..ports import DeliveryEntry, DeliveryOutcome
 
 # El texto se compara byte a byte (la colación BINARY de SQLite), que en UTF-8
 # coincide con el orden por punto de código que pide el spec.
@@ -43,8 +44,16 @@ CREATE TABLE IF NOT EXISTS {table} (
     scope         TEXT,
     dedupe_key    TEXT,
     created_at_ms INTEGER NOT NULL,
-    read_at_ms    INTEGER
+    read_at_ms    INTEGER,
+    expires_at_ms INTEGER,
+    locale        TEXT
 );
+"""
+# Los índices van aparte: una tabla de una versión anterior recibe antes las
+# columnas que le faltan (ver `create_schema`).
+_INDEXES = """
+CREATE INDEX IF NOT EXISTS {table}_exp
+    ON {table} (expires_at_ms, id) WHERE expires_at_ms IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS {table}_dedupe
     ON {table} (recipient_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS {table}_feed
@@ -52,8 +61,10 @@ CREATE INDEX IF NOT EXISTS {table}_feed
 """
 _COLUMNS = (
     "id, recipient_id, type, category, title, body, action_url, payload, scope, dedupe_key,"
-    " created_at_ms, read_at_ms"
+    " created_at_ms, read_at_ms, expires_at_ms, locale"
 )
+#: Las columnas que se agregaron después de la primera versión, con su tipo.
+_ADDED = (("expires_at_ms", "INTEGER"), ("locale", "TEXT"))
 
 
 class SqliteStore:
@@ -66,10 +77,21 @@ class SqliteStore:
         self._table = table
 
     def create_schema(self) -> None:
-        """Crea la tabla y los índices si no existen."""
-        self._db.executescript(_SCHEMA.format(table=self._table))
+        """Crea la tabla y los índices si no existen.
 
-    async def add(self, draft: Draft, *, id: str, created_at: datetime) -> AddResult:
+        A una tabla de una versión anterior le agrega las columnas que le faltan.
+        """
+        self._db.executescript(_SCHEMA.format(table=self._table))
+        columns = {row[1] for row in self._db.execute(f"PRAGMA table_info({self._table})")}
+        for column, kind in _ADDED:
+            if column not in columns:
+                self._db.execute(f"ALTER TABLE {self._table} ADD COLUMN {column} {kind}")
+                self._db.commit()
+        self._db.executescript(_INDEXES.format(table=self._table))
+
+    async def add(
+        self, draft: Draft, *, id: str, created_at: datetime, expires_at: datetime | None = None
+    ) -> AddResult:
         # BEGIN IMMEDIATE toma el bloqueo de escritura antes de mirar la clave:
         # revisar y guardar es una sola operación.
         self._db.execute("BEGIN IMMEDIATE")
@@ -82,10 +104,11 @@ class SqliteStore:
                 if existing is not None:
                     self._db.execute("ROLLBACK")
                     return AddResult(_row(existing), created=False)
-            item = Notification.from_draft(draft, id=id, created_at=created_at)
+            item = Notification.from_draft(draft, id=id, created_at=created_at, expires_at=expires_at)
             try:
                 self._db.execute(
-                    f"INSERT INTO {self._table} ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                    f"INSERT INTO {self._table} ({_COLUMNS})"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
                     (
                         item.id,
                         item.recipient_id,
@@ -98,6 +121,8 @@ class SqliteStore:
                         item.scope,
                         item.dedupe_key,
                         to_ms(item.created_at),
+                        None if item.expires_at is None else to_ms(item.expires_at),
+                        item.locale,
                     ),
                 )
             except sqlite3.IntegrityError as error:
@@ -112,7 +137,7 @@ class SqliteStore:
 
     async def list_feed(self, query: FeedQuery) -> FeedPage:
         limit = check_limit(query.limit)
-        where, params = self._visible(query.recipient_id, query.scope)
+        where, params = self._visible(query.recipient_id, query.scope, query.now)
         if query.unread_only:
             where += " AND read_at_ms IS NULL"
         if query.category is not None:
@@ -132,10 +157,15 @@ class SqliteStore:
         return FeedPage(page, (page[-1].created_at, page[-1].id) if page and more else None)
 
     async def count_unread(
-        self, recipient_id: str, *, scope: str | None = None, cap: int | None = None
+        self,
+        recipient_id: str,
+        *,
+        scope: str | None = None,
+        cap: int | None = None,
+        now: datetime | None = None,
     ) -> int:
         cap = check_cap(cap)
-        where, params = self._visible(recipient_id, scope)
+        where, params = self._visible(recipient_id, scope, now)
         inner = f"SELECT 1 FROM {self._table} WHERE {where} AND read_at_ms IS NULL"
         if cap is not None:
             inner += " LIMIT ?"
@@ -147,8 +177,9 @@ class SqliteStore:
         with self._db:
             cursor = self._db.execute(
                 f"UPDATE {self._table} SET read_at_ms = ?"
-                " WHERE id = ? AND recipient_id = ? AND read_at_ms IS NULL",
-                (to_ms(read_at), id, recipient_id),
+                " WHERE id = ? AND recipient_id = ? AND read_at_ms IS NULL"
+                " AND (expires_at_ms IS NULL OR expires_at_ms > ?)",
+                (to_ms(read_at), id, recipient_id, to_ms(read_at)),
             )
         return cursor.rowcount == 1
 
@@ -161,7 +192,7 @@ class SqliteStore:
         scope: str | None = None,
         category: str | None = None,
     ) -> int:
-        where, params = self._visible(recipient_id, scope)
+        where, params = self._visible(recipient_id, scope, read_at)
         where += " AND read_at_ms IS NULL AND created_at_ms < ?"
         params.append(to_ms(before))
         if category is not None:
@@ -173,11 +204,43 @@ class SqliteStore:
             )
         return cursor.rowcount
 
+    async def get(self, id: str, recipient_id: str) -> Notification | None:
+        row = self._db.execute(
+            f"SELECT {_COLUMNS} FROM {self._table} WHERE id = ? AND recipient_id = ?", (id, recipient_id)
+        ).fetchone()
+        return None if row is None else _row(row)
+
+    async def delete(self, id: str, recipient_id: str) -> bool:
+        with self._db:
+            cursor = self._db.execute(
+                f"DELETE FROM {self._table} WHERE id = ? AND recipient_id = ?", (id, recipient_id)
+            )
+        return cursor.rowcount == 1
+
+    async def purge(self, *, now: datetime, limit: int) -> int:
+        limit = check_limit(limit)
+        with self._db:
+            cursor = self._db.execute(
+                f"DELETE FROM {self._table} WHERE id IN ("
+                f" SELECT id FROM {self._table} WHERE expires_at_ms <= ?"
+                " ORDER BY expires_at_ms, id LIMIT ?)",
+                (to_ms(now), limit),
+            )
+        return cursor.rowcount
+
     @staticmethod
-    def _visible(recipient_id: str, scope: str | None) -> tuple[str, list[object]]:
-        if scope is None:
-            return "recipient_id = ?", [recipient_id]
-        return "recipient_id = ? AND (scope IS NULL OR scope = ?)", [recipient_id, scope]
+    def _visible(
+        recipient_id: str, scope: str | None, now: datetime | None = None
+    ) -> tuple[str, list[object]]:
+        where = "recipient_id = ?"
+        params: list[object] = [recipient_id]
+        if scope is not None:
+            where += " AND (scope IS NULL OR scope = ?)"
+            params.append(scope)
+        if now is not None:
+            where += " AND (expires_at_ms IS NULL OR expires_at_ms > ?)"
+            params.append(to_ms(now))
+        return where, params
 
 
 def _row(row: tuple[object, ...]) -> Notification:
@@ -194,6 +257,8 @@ def _row(row: tuple[object, ...]) -> Notification:
         dedupe_key,
         created,
         read,
+        expires,
+        locale,
     ) = row
     return Notification(
         id=str(id),
@@ -208,6 +273,8 @@ def _row(row: tuple[object, ...]) -> Notification:
         dedupe_key=None if dedupe_key is None else str(dedupe_key),
         created_at=from_ms(int(str(created))),
         read_at=None if read is None else from_ms(int(str(read))),
+        expires_at=None if expires is None else from_ms(int(str(expires))),
+        locale=None if locale is None else str(locale),
     )
 
 
@@ -259,17 +326,25 @@ class SqlitePreferenceStore:
         key = _scope_key(scope)
         # Una transacción: se guardan todos los cambios o ninguno.
         self._db.execute("BEGIN IMMEDIATE")
+        upsert = (
+            f"INSERT INTO {self._table} (recipient_id, has_scope, scope, category, channel, enabled)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (recipient_id, has_scope, scope, category, channel)"
+            " DO UPDATE SET enabled = excluded.enabled"
+        )
+        delete = (
+            f"DELETE FROM {self._table}"
+            " WHERE recipient_id = ? AND has_scope = ? AND scope = ? AND category = ? AND channel = ?"
+        )
         try:
-            self._db.executemany(
-                f"INSERT INTO {self._table} (recipient_id, has_scope, scope, category, channel, enabled)"
-                " VALUES (?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT (recipient_id, has_scope, scope, category, channel)"
-                " DO UPDATE SET enabled = excluded.enabled",
-                [
-                    (recipient_id, *key, change.category, change.channel, int(change.enabled))
-                    for change in changes
-                ],
-            )
+            # En orden: si un pedido repite una celda, vale la última.
+            for change in changes:
+                if change.enabled is None:
+                    self._db.execute(delete, (recipient_id, *key, change.category, change.channel))
+                else:
+                    self._db.execute(
+                        upsert, (recipient_id, *key, change.category, change.channel, int(change.enabled))
+                    )
         except BaseException:
             self._db.execute("ROLLBACK")
             raise
@@ -329,3 +404,111 @@ class SqliteQuietHoursStore:
             ),
         )
         self._db.commit()
+
+
+_DELIVERIES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS {table} (
+    notification_id     TEXT NOT NULL,
+    channel             TEXT NOT NULL,
+    recipient_id        TEXT NOT NULL,
+    outcome             TEXT NOT NULL,
+    attempts            INTEGER NOT NULL,
+    last_attempt_at_ms  INTEGER NOT NULL,
+    next_attempt_at_ms  INTEGER,
+    provider_message_id TEXT,
+    error               TEXT,
+    claimed_until_ms    INTEGER,
+    PRIMARY KEY (notification_id, channel)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS {table}_due
+    ON {table} (next_attempt_at_ms) WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL;
+"""
+_ENTRY_COLUMNS = (
+    "notification_id, recipient_id, channel, outcome, attempts, last_attempt_at_ms, next_attempt_at_ms,"
+    " provider_message_id, error"
+)
+
+
+class SqliteDeliveryLog:
+    """El registro de entregas, sobre SQLite. Usa la conexión que le pasan y no la cierra."""
+
+    def __init__(self, connection: sqlite3.Connection, *, table: str = "campanita_deliveries") -> None:
+        if not table.isidentifier():
+            raise ValueError("el nombre de la tabla tiene que ser un identificador")
+        self._db = connection
+        self._table = table
+
+    def create_schema(self) -> None:
+        """Crea la tabla y el índice si no existen."""
+        self._db.executescript(_DELIVERIES_SCHEMA.format(table=self._table))
+
+    async def save(self, entry: DeliveryEntry) -> None:
+        with self._db:
+            # Reemplazar la fila entera también borra el reclamo.
+            self._db.execute(
+                f"INSERT OR REPLACE INTO {self._table} ({_ENTRY_COLUMNS}, claimed_until_ms)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                _entry_params(entry),
+            )
+
+    async def list_entries(self, notification_id: str) -> list[DeliveryEntry]:
+        rows = self._db.execute(
+            f"SELECT {_ENTRY_COLUMNS} FROM {self._table} WHERE notification_id = ? ORDER BY channel",
+            (notification_id,),
+        ).fetchall()
+        return [_entry(row) for row in rows]
+
+    async def due(self, *, now: datetime, limit: int, claim_until: datetime) -> list[DeliveryEntry]:
+        limit = check_limit(limit)
+        at = to_ms(now)
+        # BEGIN IMMEDIATE toma el bloqueo de escritura antes de mirar: reclamar
+        # es una sola operación.
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            rows = self._db.execute(
+                f"SELECT {_ENTRY_COLUMNS} FROM {self._table}"
+                " WHERE outcome = 'failed' AND next_attempt_at_ms IS NOT NULL AND next_attempt_at_ms <= ?"
+                " AND (claimed_until_ms IS NULL OR claimed_until_ms <= ?)"
+                " ORDER BY next_attempt_at_ms, notification_id, channel LIMIT ?",
+                (at, at, limit),
+            ).fetchall()
+            self._db.executemany(
+                f"UPDATE {self._table} SET claimed_until_ms = ? WHERE notification_id = ? AND channel = ?",
+                [(to_ms(claim_until), row[0], row[2]) for row in rows],
+            )
+            self._db.execute("COMMIT")
+        except BaseException:
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
+            raise
+        return [_entry(row) for row in rows]
+
+
+def _entry_params(entry: DeliveryEntry) -> tuple[object, ...]:
+    return (
+        entry.notification_id,
+        entry.recipient_id,
+        entry.channel,
+        entry.outcome,
+        entry.attempts,
+        to_ms(entry.last_attempt_at),
+        None if entry.next_attempt_at is None else to_ms(entry.next_attempt_at),
+        entry.provider_message_id,
+        entry.error,
+    )
+
+
+def _entry(row: tuple[object, ...]) -> DeliveryEntry:
+    notification_id, recipient_id, channel, outcome, attempts, last, next_, provider, error = row
+    kind: DeliveryOutcome = str(outcome)  # type: ignore[assignment]
+    return DeliveryEntry(
+        notification_id=str(notification_id),
+        recipient_id=str(recipient_id),
+        channel=str(channel),
+        outcome=kind,
+        attempts=int(str(attempts)),
+        last_attempt_at=from_ms(int(str(last))),
+        next_attempt_at=None if next_ is None else from_ms(int(str(next_))),
+        provider_message_id=None if provider is None else str(provider),
+        error=None if error is None else str(error),
+    )

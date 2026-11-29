@@ -1,0 +1,148 @@
+{
+ "spec": "0",
+ "id": "bandeja/idioma",
+ "kind": "bandeja",
+ "steps": [
+  {
+   "note": "un aviso redactado en un idioma lo guarda",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "locale": "pt-BR"
+   },
+   "id": "n1",
+   "at_ms": 1000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n1",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "locale": "pt-BR",
+     "created_at_ms": 1000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "uno sin idioma",
+   "op": "add",
+   "draft": {
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "locale": null
+   },
+   "id": "n2",
+   "at_ms": 2000,
+   "expect": {
+    "created": true,
+    "notification": {
+     "id": "n2",
+     "recipient_id": "ana",
+     "type": "nota",
+     "category": "activity",
+     "title": "Aviso",
+     "body": null,
+     "action_url": null,
+     "payload": {},
+     "scope": null,
+     "dedupe_key": null,
+     "locale": null,
+     "created_at_ms": 2000,
+     "expires_at_ms": null,
+     "read_at_ms": null
+    }
+   }
+  },
+  {
+   "note": "se lee con su idioma",
+   "op": "list",
+   "query": {
+    "limit": 10,
+    "recipient_id": "ana"
+   },
+   "expect": {
+    "items": [
+     {
+      "id": "n2",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "locale": null,
+      "created_at_ms": 2000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     },
+     {
+      "id": "n1",
+      "recipient_id": "ana",
+      "type": "nota",
+      "category": "activity",
+      "title": "Aviso",
+      "body": null,
+      "action_url": null,
+      "payload": {},
+      "scope": null,
+      "dedupe_key": null,
+      "locale": "pt-BR",
+      "created_at_ms": 1000,
+      "expires_at_ms": null,
+      "read_at_ms": null
+     }
+    ],
+    "next_cursor": null
+   }
+  },
+  {
+   "note": "y al leer uno",
+   "op": "get",
+   "id": "n1",
+   "recipient_id": "ana",
+   "expect": {
+    "id": "n1",
+    "recipient_id": "ana",
+    "type": "nota",
+    "category": "activity",
+    "title": "Aviso",
+    "body": null,
+    "action_url": null,
+    "payload": {},
+    "scope": null,
+    "dedupe_key": null,
+    "locale": "pt-BR",
+    "created_at_ms": 1000,
+    "expires_at_ms": null,
+    "read_at_ms": null
+   }
+  }
+ ]
+}

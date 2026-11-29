@@ -8,8 +8,10 @@ import {
   MemoryStore,
   parsePolicy,
   resolveChannels,
+  MemoryDeliveryLog,
   MemoryQuietHoursStore,
   runPreferenceVector,
+  runDeliveryLogVector,
   runQuietHoursVector,
   runStoreVector,
   StoreError,
@@ -168,6 +170,25 @@ describe('horarios: memory', () => {
         JSON.parse(readFileSync(join(QUIET_DIR, file), 'utf8')),
         () => new MemoryQuietHoursStore(),
       );
+    });
+  }
+});
+
+// --- registro de entregas ----------------------------------------------------
+
+const LOG_DIR = fileURLToPath(new URL('../../spec/vectors/registro', import.meta.url));
+const logFiles = readdirSync(LOG_DIR)
+  .filter((file) => file.endsWith('.json'))
+  .sort();
+
+it('hay secuencias del registro', () => {
+  expect(logFiles.length).toBeGreaterThanOrEqual(2);
+});
+
+describe('registro: memory', () => {
+  for (const file of logFiles) {
+    it(file.replace('.json', ''), async () => {
+      await runDeliveryLogVector(JSON.parse(readFileSync(join(LOG_DIR, file), 'utf8')), () => new MemoryDeliveryLog());
     });
   }
 });

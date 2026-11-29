@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from campanita import (
     InvalidPolicy,
     InvalidQuietHours,
     InvalidTemplate,
+    Notification,
     PatchRejected,
     TemplateError,
     build_notification,
@@ -27,6 +29,7 @@ from campanita import (
     parse_catalog,
     parse_policy,
     parse_quiet_hours,
+    render_for_channel,
     render_template,
     resolve_channels,
     validate_patch,
@@ -139,12 +142,35 @@ def test_catalogo(vector: dict[str, Any], case: dict[str, Any]) -> None:
 def test_aviso(vector: dict[str, Any], case: dict[str, Any]) -> None:
     catalog = parse_catalog(vector["catalog"], parse_policy(vector["policy"]))
     expect = case["expect"]
+    locales = case.get("locales", [])
     if expect["ok"]:
-        assert asdict(build_notification(catalog, case["event"])) == expect["draft"]
+        assert asdict(build_notification(catalog, case["event"], locales)) == expect["draft"]
     else:
         with pytest.raises(EventRejected) as rejected:
-            build_notification(catalog, case["event"])
+            build_notification(catalog, case["event"], locales)
         assert {"reason": rejected.value.reason, "detail": rejected.value.detail} == expect["error"]
+
+
+@pytest.mark.parametrize(("vector", "case"), cases("aviso-canal"))
+def test_aviso_canal(vector: dict[str, Any], case: dict[str, Any]) -> None:
+    catalog = parse_catalog(vector["catalog"], parse_policy(vector["policy"]))
+    n = case["notification"]
+    notification = Notification(
+        id=n["id"],
+        recipient_id=n["recipient_id"],
+        type=n["type"],
+        category=n["category"],
+        title=n["title"],
+        body=n["body"],
+        action_url=n["action_url"],
+        payload=n["payload"],
+        scope=n["scope"],
+        dedupe_key=n["dedupe_key"],
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        locale=n["locale"],
+    )
+    title, body = render_for_channel(catalog, notification, case["channel"])
+    assert {"title": title, "body": body} == case["expect"]
 
 
 @pytest.mark.parametrize(("_vector", "case"), cases("silencio-validacion"))
@@ -163,8 +189,8 @@ def test_silencio(_vector: dict[str, Any], case: dict[str, Any]) -> None:
 
 
 def test_todos_los_tipos_de_vector_tienen_quien_los_corra() -> None:
-    # Los de `bandeja`, `preferencias-guardadas` y `silencio-guardado` los corre tests/test_stores.py
-    # contra cada almacén; los de `recorrido`, tests/test_notify.py; los de
+    # Los de `bandeja`, `preferencias-guardadas`, `silencio-guardado` y `registro` los corre
+    # tests/test_stores.py contra cada almacén; los de `recorrido`, tests/test_notify.py; los de
     # email, tests/test_email.py; y los de `http`, tests/test_http.py.
     corridos = {
         "politica",
@@ -178,11 +204,14 @@ def test_todos_los_tipos_de_vector_tienen_quien_los_corra() -> None:
         "preferencias-guardadas",
         "recorrido",
         "recorrido-canales",
+        "aviso-canal",
         "email-mensaje",
         "email-direcciones",
         "silencio-validacion",
         "silencio",
         "silencio-guardado",
         "http",
+        "registro",
+        "senal",
     }
     assert {load(path)["kind"] for path in VECTORS} == corridos

@@ -37,25 +37,30 @@
     "constructor": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "constructor": {
       "enabled": true,
-      "locked": false
+      "locked": false,
+      "overridden": false
      },
      "email": {
       "enabled": false,
-      "locked": false
+      "locked": false,
+      "overridden": false
      }
     },
     "activity": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": false
+      "locked": false,
+      "overridden": false
      }
     }
    }
@@ -75,25 +80,30 @@
     "constructor": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "constructor": {
       "enabled": false,
-      "locked": false
+      "locked": false,
+      "overridden": true
      },
      "email": {
       "enabled": false,
-      "locked": false
+      "locked": false,
+      "overridden": false
      }
     },
     "activity": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": false
+      "locked": false,
+      "overridden": false
      }
     }
    }
@@ -108,25 +118,30 @@
     "constructor": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "constructor": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": false,
-      "locked": false
+      "locked": false,
+      "overridden": false
      }
     },
     "activity": {
      "inapp": {
       "enabled": true,
-      "locked": true
+      "locked": true,
+      "overridden": false
      },
      "email": {
       "enabled": true,
-      "locked": false
+      "locked": false,
+      "overridden": false
      }
     }
    }

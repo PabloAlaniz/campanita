@@ -37,15 +37,24 @@ export interface MatrixCell {
   readonly enabled: boolean;
   /** No se puede tocar: la política la bloquea o el canal no está disponible. */
   readonly locked: boolean;
+  /** La persona la cambió y la puede restablecer: tiene un override y no está bloqueada. */
+  readonly overridden: boolean;
 }
 
 export type Matrix = Record<string, Record<string, MatrixCell>>;
+
+/**
+ * Un pedido de cambio de preferencias: categoría → canal → valor. `null`
+ * restablece la celda, que vuelve a seguir a la política.
+ */
+export type PreferencesPatch = Readonly<Record<string, Readonly<Record<string, boolean | null>>>>;
 
 /** Un cambio de preferencias ya validado, listo para guardar. */
 export interface Change {
   readonly category: string;
   readonly channel: string;
-  readonly enabled: boolean;
+  /** `null` restablece la celda: borra lo guardado y vuelve a valer la política. */
+  readonly enabled: boolean | null;
 }
 
 /** Por qué se rechazó un cambio de preferencias. Son los literales del spec. */
@@ -146,12 +155,24 @@ export class EventRejectedError extends Error {
  */
 export type Audience = 'person' | 'group';
 
+/** Un texto del catálogo: una plantilla, o un objeto de idioma a plantilla. */
+export type Text = string | Readonly<Record<string, string>>;
+
 /** Un tipo de aviso: a qué categoría pertenece, a quién le habla y cómo se redacta. */
 export interface TypeSpec {
   readonly category: string;
-  readonly title: string;
-  readonly body: string | null;
+  readonly title: Text;
+  readonly body: Text | null;
   readonly audience: Audience;
+  /** Cuántos segundos vive un aviso de este tipo en la bandeja. `null`: no vence. */
+  readonly ttlSeconds: number | null;
+  /**
+   * El idioma que vale cuando quien recibe no habla ninguno de los del tipo.
+   * Sólo lo tienen los tipos traducidos.
+   */
+  readonly defaultLocale: string | null;
+  /** El texto propio de cada canal: canal → `title`/`body` → texto. */
+  readonly channels: Readonly<Record<string, Readonly<Record<string, Text>>>> | null;
 }
 
 /**
@@ -177,4 +198,6 @@ export interface Draft {
   readonly payload: Readonly<Record<string, unknown>>;
   readonly scope: string | null;
   readonly dedupeKey: string | null;
+  /** El idioma en que se redactó, o `null` (o ausente) si el tipo no es traducido. */
+  readonly locale?: string | null;
 }

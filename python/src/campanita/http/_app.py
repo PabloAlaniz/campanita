@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import inspect
 import json
 import re
@@ -15,7 +17,7 @@ from .._inbox import Cursor, FeedQuery, from_ms
 from .._policy import Policy
 from .._quiet import InvalidQuietHours, QuietHours, local_minute, parse_quiet_hours
 from .._types import PatchRejected
-from ..ports import NotificationStore, PreferenceStore, QuietHoursStore
+from ..ports import InboxSignal, NotificationStore, PreferenceStore, QuietHoursStore
 from ._wire import _MAX_DATETIME_MS, decode_cursor_parts, encode_cursor, from_iso, item_to_wire
 
 #: Los tipos de ASGI 3, sin depender de un paquete que los defina.
@@ -45,8 +47,16 @@ _HEADERS: Final = [
     (b"cache-control", b"no-store"),
 ]
 
+_EVENT_HEADERS: Final = [
+    (b"content-type", b"text/event-stream"),
+    (b"cache-control", b"no-store"),
+    # Sin esta, algunos proxies juntan la respuesta y no sale nada hasta que termina.
+    (b"x-accel-buffering", b"no"),
+]
+
 _DECIMAL = re.compile(r"[1-9][0-9]*", re.ASCII)
 _READ = re.compile(r"/feed/([^/]+)/read")
+_ONE = re.compile(r"/feed/([^/]+)")
 _PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _READ_ALL_KEYS = frozenset({"before", "scope", "category"})
 _NO_BODY: Final = object()
@@ -58,6 +68,17 @@ class _Response:
     def __init__(self, status: int, body: Mapping[str, Any]) -> None:
         self.status = status
         self.body = body
+
+
+class _Stream:
+    """`GET /events` ya validado: falta abrir el flujo."""
+
+    __slots__ = ("cap", "scope", "who")
+
+    def __init__(self, who: str, scope: str | None, cap: int) -> None:
+        self.who = who
+        self.scope = scope
+        self.cap = cap
 
 
 def _ok(body: Mapping[str, Any]) -> _Response:
@@ -118,6 +139,12 @@ def _decode_segment(segment: str) -> str | None:
         return None
 
 
+async def _until_disconnect(receive: Receive) -> None:
+    """Espera a que quien pidió cierre la conexión."""
+    while (await receive())["type"] != "http.disconnect":
+        pass
+
+
 def _reject_constant(name: str) -> Any:
     raise ValueError(f"{name} no es JSON")
 
@@ -154,6 +181,9 @@ class InboxApp:
         available: Callable[[str], MaybeAwaitable[Iterable[str]]] | None = None,
         quiet_hours: QuietHoursStore | None = None,
         now: Callable[[], datetime] | None = None,
+        signal: InboxSignal | None = None,
+        retry_ms: int | None = None,
+        keepalive_ms: int | None = None,
     ) -> None:
         """- `store`: de dónde se lee la bandeja.
         - `resolve_recipient`: quién hace el pedido, a partir del `scope` de ASGI;
@@ -163,7 +193,19 @@ class InboxApp:
           todos los de la política.
         - `quiet_hours`: con almacén de horarios, se sirve `/quiet-hours`.
         - `now`: la hora del servidor, con zona horaria. Para pruebas.
+        - `signal`: con señal, se sirve `/events`, el contador al instante. Las
+          rutas que marcan como leído o borran publican en ella.
+        - `retry_ms`: cuánto espera el navegador antes de reconectar `/events`.
+          Sin valor, no se manda y vale el del navegador.
+        - `keepalive_ms`: cada cuánto, sin eventos, `/events` manda un
+          comentario para que un proxy no corte la conexión. Sin valor, nunca.
         """
+        for name, value in (("retry_ms", retry_ms), ("keepalive_ms", keepalive_ms)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                raise ValueError(f"`{name}` tiene que ser un entero de milisegundos mayor que cero")
+        self._signal = signal
+        self._retry_ms = retry_ms
+        self._keepalive_ms = keepalive_ms
         self._store = store
         self._resolve_recipient = resolve_recipient
         self._policy = policy
@@ -176,6 +218,9 @@ class InboxApp:
         kind = scope.get("type")
         if kind == "http":
             response = await self._handle(scope, receive)
+            if isinstance(response, _Stream):
+                await self._events(response, receive, send)
+                return
             payload = json.dumps(
                 response.body,
                 ensure_ascii=False,
@@ -201,19 +246,27 @@ class InboxApp:
         else:
             raise ValueError(f"InboxApp no atiende el tipo de ASGI {kind!r}")
 
-    async def _handle(self, scope: Scope, receive: Receive) -> _Response:
+    async def _handle(self, scope: Scope, receive: Receive) -> _Response | _Stream:
         path = _relative_path(scope)
         method = str(scope.get("method", "GET")).upper()
 
         # 1. La ruta. 2. El método.
         read_id: str | None = None
+        delete_id: str | None = None
         match = _READ.fullmatch(path)
+        # `/feed/read-all` es la ruta de marcar todo, no un aviso con ese id.
+        one = None if path == "/feed/read-all" else _ONE.fullmatch(path)
         if match is not None:
             read_id = _decode_segment(match.group(1))
             if read_id is None:
                 return _fail(404, "not_found")
             allowed: tuple[str, ...] = ("POST",)
-        elif path in ("/feed", "/unread-count"):
+        elif one is not None:
+            delete_id = _decode_segment(one.group(1))
+            if delete_id is None:
+                return _fail(404, "not_found")
+            allowed = ("DELETE",)
+        elif path in ("/feed", "/unread-count") or (path == "/events" and self._signal is not None):
             allowed = ("GET",)
         elif path == "/feed/read-all":
             allowed = ("POST",)
@@ -240,7 +293,18 @@ class InboxApp:
             params[key] = value
 
         if read_id is not None:
-            return _ok({"changed": await self._store.mark_read(read_id, who, self._now())})
+            changed = await self._store.mark_read(read_id, who, self._now())
+            await self._publish(who, changed)
+            return _ok({"changed": changed})
+        if delete_id is not None:
+            deleted = await self._store.delete(delete_id, who)
+            await self._publish(who, deleted)
+            return _ok({"deleted": deleted})
+        if path == "/events":
+            cap = _bounded_int(params.get("cap"), 99, 1000)
+            if cap is None:
+                return _fail(400, "invalid_cap")
+            return _Stream(who, params.get("scope"), cap)
         if path == "/feed":
             return await self._feed(who, params)
         if path == "/unread-count":
@@ -277,6 +341,7 @@ class InboxApp:
                 unread_only=unread_only == "true",
                 category=params.get("category"),
                 scope=params.get("scope"),
+                now=self._now(),
             )
         )
         return _ok(
@@ -290,8 +355,53 @@ class InboxApp:
         cap = _bounded_int(params.get("cap"), 99, 1000)
         if cap is None:
             return _fail(400, "invalid_cap")
-        n = await self._store.count_unread(who, scope=params.get("scope"), cap=cap + 1)
-        return _ok({"count": min(n, cap), "capped": n > cap})
+        return _ok(await self._unread(who, params.get("scope"), cap))
+
+    async def _unread(self, who: str, scope: str | None, cap: int) -> dict[str, Any]:
+        n = await self._store.count_unread(who, scope=scope, cap=cap + 1, now=self._now())
+        return {"count": min(n, cap), "capped": n > cap}
+
+    async def _publish(self, who: str, changed: bool | int) -> None:
+        if self._signal is not None and changed:
+            await self._signal.publish(who)
+
+    async def _events(self, stream: _Stream, receive: Receive, send: Send) -> None:
+        """El flujo de `/events`: el estado al abrir y cada vez que la señal avisa y cambió."""
+        assert self._signal is not None
+        changed = asyncio.Event()
+        unsubscribe = await self._signal.subscribe(stream.who, changed.set)
+        gone = asyncio.ensure_future(_until_disconnect(receive))
+        keepalive = None if self._keepalive_ms is None else self._keepalive_ms / 1000
+        try:
+            await send({"type": "http.response.start", "status": 200, "headers": list(_EVENT_HEADERS)})
+            last: dict[str, Any] | None = None
+            prefix = "" if self._retry_ms is None else f"retry: {self._retry_ms}\n"
+            while not gone.done():
+                # Primero se baja la marca y después se cuenta: un aviso que llega
+                # mientras se cuenta no se pierde.
+                changed.clear()
+                state = await self._unread(stream.who, stream.scope, stream.cap)
+                if state != last:
+                    data = json.dumps(state, separators=(",", ":"))
+                    chunk = f"{prefix}event: unread\ndata: {data}\n\n"
+                    await send(
+                        {"type": "http.response.body", "body": chunk.encode("utf-8"), "more_body": True}
+                    )
+                    last, prefix = state, ""
+                waiting = asyncio.ensure_future(changed.wait())
+                done, _ = await asyncio.wait(
+                    {waiting, gone}, timeout=keepalive, return_when=asyncio.FIRST_COMPLETED
+                )
+                if not done:
+                    waiting.cancel()
+                    await send({"type": "http.response.body", "body": b": sigo\n\n", "more_body": True})
+                elif waiting not in done:
+                    waiting.cancel()
+        finally:
+            gone.cancel()
+            await unsubscribe()
+            with contextlib.suppress(Exception):
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     async def _read_all(self, who: str, body: Any) -> _Response:
         if not isinstance(body, dict) or not body.keys() <= _READ_ALL_KEYS:
@@ -303,6 +413,7 @@ class InboxApp:
         changed = await self._store.mark_all_read(
             who, before=before, read_at=self._now(), scope=scope, category=category
         )
+        await self._publish(who, changed)
         return _ok({"changed": changed})
 
     async def _channels_for(self, who: str) -> list[str]:
@@ -337,7 +448,11 @@ class InboxApp:
             {
                 "categories": {
                     category: {
-                        channel: {"enabled": cell.enabled, "locked": cell.locked}
+                        channel: {
+                            "enabled": cell.enabled,
+                            "locked": cell.locked,
+                            "overridden": cell.overridden,
+                        }
                         for channel, cell in cells.items()
                     }
                     for category, cells in matrix.items()

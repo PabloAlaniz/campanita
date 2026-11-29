@@ -60,7 +60,9 @@ def item_to_wire(item: Notification) -> dict[str, Any]:
         "action_url": item.action_url,
         "payload": dict(item.payload),
         "scope": item.scope,
+        "locale": item.locale,
         "created_at": to_iso(item.created_at),
+        "expires_at": None if item.expires_at is None else to_iso(item.expires_at),
         "read_at": None if item.read_at is None else to_iso(item.read_at),
     }
 

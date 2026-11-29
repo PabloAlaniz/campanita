@@ -1,0 +1,123 @@
+{
+ "spec": "0",
+ "id": "senal/basico",
+ "kind": "senal",
+ "steps": [
+  {
+   "note": "sin oyentes no pasa nada",
+   "op": "publish",
+   "recipient_id": "ana",
+   "expect": []
+  },
+  {
+   "note": "una pestaña de ana",
+   "op": "subscribe",
+   "listener": "a1",
+   "recipient_id": "ana",
+   "expect": null
+  },
+  {
+   "note": "otra pestaña de ana",
+   "op": "subscribe",
+   "listener": "a2",
+   "recipient_id": "ana",
+   "expect": null
+  },
+  {
+   "note": "una de beto",
+   "op": "subscribe",
+   "listener": "b1",
+   "recipient_id": "beto",
+   "expect": null
+  },
+  {
+   "note": "le llega a cada oyente de ana, una vez",
+   "op": "publish",
+   "recipient_id": "ana",
+   "expect": [
+    "a1",
+    "a2"
+   ]
+  },
+  {
+   "note": "y a beto lo suyo",
+   "op": "publish",
+   "recipient_id": "beto",
+   "expect": [
+    "b1"
+   ]
+  },
+  {
+   "note": "el destinatario es texto exacto",
+   "op": "publish",
+   "recipient_id": "Ana",
+   "expect": []
+  },
+  {
+   "note": "se cierra una pestaña",
+   "op": "unsubscribe",
+   "listener": "a1",
+   "expect": null
+  },
+  {
+   "note": "ya no le llega",
+   "op": "publish",
+   "recipient_id": "ana",
+   "expect": [
+    "a2"
+   ]
+  },
+  {
+   "note": "se abre otra",
+   "op": "subscribe",
+   "listener": "a3",
+   "recipient_id": "ana",
+   "expect": null
+  },
+  {
+   "note": "llega a las que escuchan ahora",
+   "op": "publish",
+   "recipient_id": "ana",
+   "expect": [
+    "a2",
+    "a3"
+   ]
+  },
+  {
+   "note": "alguien llamado como una propiedad heredada",
+   "op": "subscribe",
+   "listener": "c1",
+   "recipient_id": "__proto__",
+   "expect": null
+  },
+  {
+   "note": "es un destinatario más",
+   "op": "publish",
+   "recipient_id": "__proto__",
+   "expect": [
+    "c1"
+   ]
+  },
+  {
+   "note": "un destinatario con espacios y dos puntos",
+   "op": "subscribe",
+   "listener": "d1",
+   "recipient_id": "a: b",
+   "expect": null
+  },
+  {
+   "note": "no se confunde con otro",
+   "op": "publish",
+   "recipient_id": "a",
+   "expect": []
+  },
+  {
+   "note": "le llega al suyo",
+   "op": "publish",
+   "recipient_id": "a: b",
+   "expect": [
+    "d1"
+   ]
+  }
+ ]
+}

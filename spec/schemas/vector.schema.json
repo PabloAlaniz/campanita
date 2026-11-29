@@ -35,7 +35,10 @@
         "silencio-validacion",
         "silencio",
         "silencio-guardado",
-        "http"
+        "http",
+        "registro",
+        "aviso-canal",
+        "senal"
       ]
     },
     "policy": {
@@ -67,6 +70,33 @@
       },
       "uniqueItems": true,
       "description": "Los canales disponibles de los vectores `http`."
+    },
+    "retry_delays_ms": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "description": "Las esperas del registro de entregas, en milisegundos. Con la clave, hay registro."
+    },
+    "dispatch": {
+      "const": true,
+      "description": "La instalación tiene función de despacho."
+    },
+    "locales": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": "La función de idiomas del recorrido: de cada recipient_id a su lista de idiomas."
+    },
+    "retry_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "En los vectores http: el adaptador tiene señal y manda `retry` con este valor."
     }
   },
   "allOf": [
@@ -208,7 +238,8 @@
                       "type": "object",
                       "required": [
                         "enabled",
-                        "locked"
+                        "locked",
+                        "overridden"
                       ],
                       "additionalProperties": false,
                       "properties": {
@@ -216,6 +247,9 @@
                           "type": "boolean"
                         },
                         "locked": {
+                          "type": "boolean"
+                        },
+                        "overridden": {
                           "type": "boolean"
                         }
                       }
@@ -302,7 +336,10 @@
                                 "type": "string"
                               },
                               "enabled": {
-                                "type": "boolean"
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
                               }
                             }
                           }
@@ -576,7 +613,8 @@
                             "action_url",
                             "payload",
                             "scope",
-                            "dedupe_key"
+                            "dedupe_key",
+                            "locale"
                           ],
                           "properties": {
                             "recipient_id": {
@@ -613,6 +651,12 @@
                               ]
                             },
                             "dedupe_key": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "locale": {
                               "type": [
                                 "string",
                                 "null"
@@ -661,6 +705,12 @@
                       }
                     }
                   ]
+                },
+                "locales": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               }
             }
@@ -719,7 +769,10 @@
                     "list",
                     "count_unread",
                     "mark_read",
-                    "mark_all_read"
+                    "mark_all_read",
+                    "delete",
+                    "purge",
+                    "get"
                   ]
                 }
               },
@@ -900,6 +953,81 @@
                       }
                     }
                   }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "delete"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "id",
+                      "recipient_id"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "purge"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "now_ms",
+                      "limit"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "oneOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          {
+                            "$ref": "#/definitions/store_error"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "get"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "id",
+                      "recipient_id"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "oneOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "$ref": "#/definitions/notification"
+                          }
+                        ]
+                      }
+                    }
+                  }
                 }
               ]
             }
@@ -1010,7 +1138,10 @@
                               "type": "string"
                             },
                             "enabled": {
-                              "type": "boolean"
+                              "type": [
+                                "boolean",
+                                "null"
+                              ]
                             }
                           }
                         }
@@ -1084,7 +1215,9 @@
                     "notify",
                     "deliver",
                     "save",
-                    "quiet"
+                    "quiet",
+                    "retry",
+                    "log"
                   ]
                 }
               },
@@ -1214,6 +1347,31 @@
                                     "silenced"
                                   ]
                                 }
+                              },
+                              "dispatched": {
+                                "type": "boolean"
+                              },
+                              "texts": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "title",
+                                    "body"
+                                  ],
+                                  "properties": {
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "body": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  }
+                                }
                               }
                             }
                           }
@@ -1309,8 +1467,33 @@
                                 "silenced"
                               ]
                             }
+                          },
+                          "texts": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "title",
+                                "body"
+                              ],
+                              "properties": {
+                                "title": {
+                                  "type": "string"
+                                },
+                                "body": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              }
+                            }
                           }
                         }
+                      },
+                      "at_ms": {
+                        "type": "integer"
                       }
                     }
                   }
@@ -1356,6 +1539,160 @@
                       },
                       "expect": {
                         "type": "null"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "retry"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "now_ms",
+                      "limit",
+                      "lease_ms",
+                      "outcomes"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "note": {},
+                      "op": {},
+                      "now_ms": {
+                        "type": "integer"
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "lease_ms": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "outcomes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "enum": [
+                            "sent",
+                            "expired",
+                            "failed",
+                            "skipped",
+                            "throws",
+                            "garbage",
+                            "unknown"
+                          ]
+                        }
+                      },
+                      "local_minute": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1439
+                      },
+                      "available": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "expect": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "notification_id",
+                            "channel",
+                            "outcome",
+                            "attempted"
+                          ],
+                          "properties": {
+                            "notification_id": {
+                              "type": "string"
+                            },
+                            "channel": {
+                              "type": "string"
+                            },
+                            "outcome": {
+                              "enum": [
+                                "sent",
+                                "expired",
+                                "failed",
+                                "skipped",
+                                "silenced"
+                              ]
+                            },
+                            "attempted": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "log"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "id"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "note": {},
+                      "op": {},
+                      "id": {
+                        "type": "string"
+                      },
+                      "expect": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "channel",
+                            "outcome",
+                            "attempts",
+                            "last_attempt_at_ms",
+                            "next_attempt_at_ms"
+                          ],
+                          "properties": {
+                            "channel": {
+                              "type": "string"
+                            },
+                            "outcome": {
+                              "enum": [
+                                "sent",
+                                "expired",
+                                "failed",
+                                "skipped",
+                                "silenced"
+                              ]
+                            },
+                            "attempts": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "last_attempt_at_ms": {
+                              "type": "integer"
+                            },
+                            "next_attempt_at_ms": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          }
+                        }
                       }
                     }
                   }
@@ -1965,6 +2302,49 @@
                                 "type": "object"
                               }
                             }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "status",
+                              "headers",
+                              "events"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "status": {
+                                "const": 200
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "events": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "field",
+                                    "value"
+                                  ],
+                                  "properties": {
+                                    "field": {
+                                      "enum": [
+                                        "retry",
+                                        "event",
+                                        "data"
+                                      ]
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
                           }
                         ]
                       }
@@ -1974,6 +2354,299 @@
                         "body",
                         "raw_body"
                       ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "registro"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "steps"
+        ],
+        "not": {
+          "required": [
+            "cases"
+          ]
+        },
+        "properties": {
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "note",
+                "op",
+                "expect"
+              ],
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "op": {
+                  "enum": [
+                    "save",
+                    "list",
+                    "due"
+                  ]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "save"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "entry"
+                    ],
+                    "properties": {
+                      "entry": {
+                        "$ref": "#/definitions/delivery_entry"
+                      },
+                      "expect": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "list"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "notification_id"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/definitions/delivery_entry"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "due"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "now_ms",
+                      "limit",
+                      "claim_until_ms"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "oneOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/definitions/delivery_entry"
+                            }
+                          },
+                          {
+                            "$ref": "#/definitions/store_error"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "aviso-canal"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "policy",
+          "catalog",
+          "cases"
+        ],
+        "properties": {
+          "cases": {
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "note",
+                "notification",
+                "channel",
+                "expect"
+              ],
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "notification": {
+                  "type": "object"
+                },
+                "channel": {
+                  "type": "string"
+                },
+                "expect": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "title",
+                    "body"
+                  ],
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "senal"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "steps"
+        ],
+        "not": {
+          "required": [
+            "cases"
+          ]
+        },
+        "properties": {
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "note",
+                "op",
+                "expect"
+              ],
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "op": {
+                  "enum": [
+                    "subscribe",
+                    "unsubscribe",
+                    "publish"
+                  ]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "subscribe"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "listener",
+                      "recipient_id"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "unsubscribe"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "listener"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "op": {
+                        "const": "publish"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "recipient_id"
+                    ],
+                    "properties": {
+                      "expect": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
                     }
                   }
                 }
@@ -2099,8 +2772,20 @@
             "null"
           ]
         },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "created_at_ms": {
           "type": "integer"
+        },
+        "expires_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "read_at_ms": {
           "type": [
@@ -2151,6 +2836,66 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
+        }
+      }
+    },
+    "delivery_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "notification_id",
+        "recipient_id",
+        "channel",
+        "outcome",
+        "attempts",
+        "last_attempt_at_ms",
+        "next_attempt_at_ms",
+        "provider_message_id",
+        "error"
+      ],
+      "properties": {
+        "notification_id": {
+          "type": "string"
+        },
+        "recipient_id": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "sent",
+            "expired",
+            "failed",
+            "skipped",
+            "silenced"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_attempt_at_ms": {
+          "type": "integer"
+        },
+        "next_attempt_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "provider_message_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     }

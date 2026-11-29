@@ -24,8 +24,16 @@ from psycopg_pool import AsyncConnectionPool, AsyncNullConnectionPool
 from test_http import Stores, run_http_vector
 
 from campanita import Change, Draft, FeedQuery, StoreError
-from campanita.conformance import run_preference_vector, run_quiet_hours_vector, run_store_vector
+from campanita.conformance import (
+    run_delivery_log_vector,
+    run_preference_vector,
+    run_quiet_hours_vector,
+    run_signal_vector,
+    run_store_vector,
+)
+from campanita.signals import PostgresSignal
 from campanita.stores import (
+    PostgresDeliveryLog,
     PostgresPreferenceStore,
     PostgresQuietHoursStore,
     PostgresStore,
@@ -145,6 +153,12 @@ async def new_preferences(db: Any) -> PostgresPreferenceStore:
     return made
 
 
+async def new_log(db: Any) -> PostgresDeliveryLog:
+    made = PostgresDeliveryLog(db, table=table())
+    await made.create_schema()
+    return made
+
+
 async def new_quiet_hours(db: Any) -> PostgresQuietHoursStore:
     made = PostgresQuietHoursStore(db, table=table())
     await made.create_schema()
@@ -188,6 +202,13 @@ def test_secuencia_de_preferencias(path: Path, opener: Opener) -> None:
 def test_secuencia_de_horarios(path: Path, opener: Opener) -> None:
     vector = json.loads(path.read_text(encoding="utf-8"))
     run(opener, lambda db: run_quiet_hours_vector(vector, lambda: new_quiet_hours(db)))
+
+
+@pytest.mark.parametrize("opener", OPENERS.values(), ids=OPENERS.keys())
+@pytest.mark.parametrize("path", vectors("registro"), ids=lambda p: p.stem)
+def test_secuencia_del_registro(path: Path, opener: Opener) -> None:
+    vector = json.loads(path.read_text(encoding="utf-8"))
+    run(opener, lambda db: run_delivery_log_vector(vector, lambda: new_log(db)))
 
 
 @pytest.mark.parametrize("opener", OPENERS.values(), ids=OPENERS.keys())
@@ -386,3 +407,47 @@ def test_el_nombre_de_la_tabla_no_puede_pasar_de_56_caracteres() -> None:
     assert postgres_schema(notifications="a" * 56)
     with pytest.raises(ValueError, match="identificador"):
         postgres_schema(notifications="a" * 57)
+
+
+# --- la señal ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "opener", [autocommit, transactional, pool], ids=["autocommit", "transacciones", "pool"]
+)
+@pytest.mark.parametrize("path", vectors("senal"), ids=lambda p: p.stem)
+def test_secuencia_de_la_senal(path: Path, opener: Opener) -> None:
+    vector = json.loads(path.read_text(encoding="utf-8"))
+
+    async def body() -> None:
+        listen = await psycopg.AsyncConnection.connect(URL, autocommit=True)
+        # Un canal por corrida: los tests no se escuchan entre sí.
+        channel = f"campanita_{next(_tables)}_{os.getpid()}"
+        async with listen, opener() as db:
+            signal = PostgresSignal(listen, db, channel=channel)
+            await signal.start()
+            try:
+                await run_signal_vector(vector, lambda: signal, settle_s=0.5)
+            finally:
+                await signal.close()
+
+    asyncio.run(body())
+
+
+def test_la_senal_cruza_procesos() -> None:
+    async def body() -> None:
+        channel = f"campanita_cruce_{os.getpid()}"
+        a_conn = await psycopg.AsyncConnection.connect(URL, autocommit=True)
+        b_conn = await psycopg.AsyncConnection.connect(URL, autocommit=True)
+        async with a_conn, b_conn, pool() as db:
+            a, b = PostgresSignal(a_conn, db, channel=channel), PostgresSignal(b_conn, db, channel=channel)
+            await a.start()
+            await b.start()
+            heard = asyncio.Event()
+            await b.subscribe("ana", heard.set)
+            await a.publish("ana")
+            await asyncio.wait_for(heard.wait(), timeout=2)
+            await a.close()
+            await b.close()
+
+    asyncio.run(body())

@@ -57,7 +57,7 @@ it('el rechazo lleva categoría, canal y motivo', () => {
 it('los argumentos opcionales son sin overrides y sin canales', () => {
   const policy = parsePolicy(raw);
   expect(resolveChannels(policy, 'security')).toEqual([]);
-  expect(effectiveMatrix(policy)['security']?.['email']).toEqual({ enabled: true, locked: true });
+  expect(effectiveMatrix(policy)['security']?.['email']).toEqual({ enabled: true, locked: true, overridden: false });
 });
 
 it('los canales disponibles pueden ser cualquier iterable', () => {
@@ -77,6 +77,9 @@ it('el catálogo es inmutable y no hereda propiedades', () => {
     title: '{author} comentó',
     body: '{excerpt}',
     audience: 'person',
+    ttlSeconds: null,
+    defaultLocale: null,
+    channels: null,
   });
   expect(catalog['constructor']).toBeUndefined();
 });
@@ -87,7 +90,7 @@ it('el error de catálogo dice dónde', () => {
     new InvalidCatalogError('comments.new: `category` tiene que ser una categoría de la política'),
   );
   expect(() => parseCatalog({ 'comments.new': { category: 'activity', title: 'Hola}' } }, policy)).toThrow(
-    new InvalidCatalogError('comments.new: llave de cierre suelta en la posición 4'),
+    new InvalidCatalogError('comments.new: `title`: llave de cierre suelta en la posición 4'),
   );
 });
 
@@ -106,6 +109,7 @@ it('cambiar el evento después no cambia el aviso', () => {
     payload: { author: 'Ana', excerpt: 'Hola' },
     scope: null,
     dedupeKey: null,
+    locale: null,
   });
 });
 

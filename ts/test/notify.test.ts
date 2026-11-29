@@ -7,6 +7,7 @@ import {
   EventRejectedError,
   InvalidChannelsError,
   localMinute,
+  MemoryDeliveryLog,
   MemoryPreferenceStore,
   MemoryQuietHoursStore,
   MemoryStore,
@@ -33,10 +34,13 @@ const files = readdirSync(DIR)
 class Scripted implements DeliveryChannel {
   answer = 'sent';
   sent: string[] = [];
+  /** El título y el cuerpo que recibió, del último envío. */
+  text: { title: string; body: string | null } | null = null;
   constructor(readonly id: string) {}
 
   async send(notification: Notification): Promise<DeliveryResult> {
     this.sent.push(notification.id);
+    this.text = { title: notification.title, body: notification.body };
     if (this.answer === 'throws') throw new Error('el proveedor no responde');
     if (this.answer === 'garbage') return 'sent' as unknown as DeliveryResult;
     if (this.answer === 'unknown') return { outcome: 'delivered' } as unknown as DeliveryResult;
@@ -45,6 +49,11 @@ class Scripted implements DeliveryChannel {
 }
 
 type Step = Record<string, unknown>;
+
+/** Lo que recibió cada canal que se llamó en este paso. */
+function textsOf(channels: readonly Scripted[]): Record<string, { title: string; body: string | null }> {
+  return Object.fromEntries(channels.filter((c) => c.text !== null).map((c) => [c.id, c.text!]));
+}
 
 it('hay recorridos', () => {
   expect(files.length).toBeGreaterThanOrEqual(8);
@@ -58,6 +67,9 @@ describe('recorrido', () => {
         policy: unknown;
         catalog: unknown;
         channels: string[];
+        retry_delays_ms?: number[];
+        dispatch?: boolean;
+        locales?: Record<string, string[]>;
         steps: Step[];
       };
       const policy = parsePolicy(vector.policy);
@@ -69,6 +81,10 @@ describe('recorrido', () => {
       // Lo que la función de disponibilidad devuelve en este paso; sin valor, la instalación no tiene.
       let available: string[] | undefined;
       const known = new Map<string, Notification>();
+      // La hora de la llamada para `deliver`; `notify` y `retry` la traen en el paso.
+      let clock = 0;
+      const log = vector.retry_delays_ms === undefined ? undefined : new MemoryDeliveryLog();
+      const dispatched: string[] = [];
       const notifier = new Notifier({
         policy,
         catalog: parseCatalog(vector.catalog, policy),
@@ -78,6 +94,10 @@ describe('recorrido', () => {
         quietHours,
         localMinute: () => minute,
         available: () => available ?? vector.channels,
+        clock: () => new Date(clock),
+        ...(log === undefined ? {} : { deliveryLog: log, retryDelaysMs: vector.retry_delays_ms! }),
+        ...(vector.dispatch ? { dispatch: (n: Notification) => dispatched.push(n.id) } : {}),
+        ...(vector.locales ? { locales: (who: string) => vector.locales![who] ?? [] } : {}),
       });
 
       for (const [index, step] of vector.steps.entries()) {
@@ -92,20 +112,55 @@ describe('recorrido', () => {
           await quietHours.setQuietHours(step['recipient_id'] as string, parseQuietHours(step['setting']));
           continue;
         }
+        if (step['op'] === 'log') {
+          const entries = await log!.list(step['id'] as string);
+          expect(
+            entries.map((e) => ({
+              channel: e.channel,
+              outcome: e.outcome,
+              attempts: e.attempts,
+              last_attempt_at_ms: e.lastAttemptAt.getTime(),
+              next_attempt_at_ms: e.nextAttemptAt === null ? null : e.nextAttemptAt.getTime(),
+            })),
+            where,
+          ).toEqual(step['expect']);
+          continue;
+        }
         minute = (step['local_minute'] as number | undefined) ?? null;
         available = step['available'] as string[] | undefined;
         const outcomes = step['outcomes'] as Record<string, string>;
         for (const channel of channels) {
           channel.answer = Object.hasOwn(outcomes, channel.id) ? outcomes[channel.id]! : 'sent';
           channel.sent = [];
+          channel.text = null;
         }
         let got: Record<string, unknown>;
+        if (step['op'] === 'retry') {
+          const retried = await notifier.retryDue({
+            now: new Date(step['now_ms'] as number),
+            limit: step['limit'] as number,
+            leaseMs: step['lease_ms'] as number,
+          });
+          const results = retried.map((r) => ({
+            notification_id: r.notificationId,
+            channel: r.channel,
+            outcome: r.result.outcome,
+            attempted: r.attempted,
+          }));
+          expect(results, where).toEqual(step['expect']);
+          const called = results.filter((r) => r.attempted).map((r) => `${r.notification_id}/${r.channel}`);
+          const sent = channels.flatMap((channel) => channel.sent.map((id) => `${id}/${channel.id}`));
+          expect(sent.sort(), where).toEqual(called.sort());
+          continue;
+        }
         if (step['op'] === 'deliver') {
+          clock = (step['at_ms'] as number | undefined) ?? 0;
           const deliveries = await notifier.deliver(known.get(step['id'] as string)!);
           got = {
             attempted: [...deliveries].filter(([, d]) => d.outcome !== 'silenced').map(([id]) => id),
             deliveries: Object.fromEntries([...deliveries].map(([id, d]) => [id, d.outcome])),
           };
+          if (vector.locales) got['texts'] = textsOf(channels);
           expect(got, where).toEqual(step['expect']);
           const called = channels.filter((channel) => channel.sent.length > 0).map((channel) => channel.id);
           expect(called.sort(), where).toEqual([...(got['attempted'] as string[])].sort());
@@ -131,6 +186,12 @@ describe('recorrido', () => {
               .map(([id]) => id),
             deliveries: Object.fromEntries([...result.deliveries].map(([id, delivery]) => [id, delivery.outcome])),
           };
+          if (vector.locales) got['texts'] = textsOf(channels);
+          if (vector.dispatch) {
+            got['dispatched'] = result.dispatched;
+            expect(dispatched, where).toEqual(result.dispatched ? [result.notification.id] : []);
+            dispatched.length = 0;
+          }
         } catch (error) {
           if (error instanceof EventRejectedError) {
             got = { error: { reason: error.reason, detail: error.detail } };

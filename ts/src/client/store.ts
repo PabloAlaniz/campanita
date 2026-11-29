@@ -4,9 +4,10 @@
  * cualquier interfaz (React lo hace con `campanita/react`).
  *
  * Mientras alguien escucha, pide el contador cada `pollMs` (una consulta
- * barata) y vuelve a pedir la página sólo cuando el contador cambia. Marcar
- * como leído es optimista: la interfaz cambia en el acto y vuelve atrás si el
- * servidor falla.
+ * barata) y vuelve a pedir la página sólo cuando el contador cambia. Con
+ * `live`, en lugar de preguntar escucha `/events` y se entera al instante; si el
+ * flujo no se puede abrir, vuelve a preguntar. Marcar como leído es optimista:
+ * la interfaz cambia en el acto y vuelve atrás si el servidor falla.
  */
 import type { InboxItem, UnreadCountResponse } from '../http/wire.js';
 import type { InboxClient } from './client.js';
@@ -31,7 +32,41 @@ export interface InboxStoreOptions {
   readonly pollMs?: number;
   /** El tope del contador. Por omisión, 99. */
   readonly cap?: number;
+  /**
+   * Si falla, la próxima pregunta espera el doble, hasta este tope. Por
+   * omisión, ocho veces `pollMs`.
+   */
+  readonly maxPollMs?: number;
+  /**
+   * Escuchar `/events` en lugar de preguntar. Necesita que el servidor tenga
+   * señal; si el flujo se cierra, vuelve a preguntar cada `pollMs`.
+   */
+  readonly live?: boolean;
+  /**
+   * Cómo abrir el flujo. Por omisión, `new EventSource(url)`; para mandar
+   * cookies a otro origen, `(url) => new EventSource(url, { withCredentials: true })`.
+   */
+  readonly eventSource?: (url: string) => EventSourceLike;
 }
+
+/** Lo que el store usa de un `EventSource`. */
+export interface EventSourceLike {
+  readonly readyState: number;
+  addEventListener(type: 'unread', listener: (event: { data: string }) => void): void;
+  addEventListener(type: 'error', listener: () => void): void;
+  close(): void;
+}
+
+/** `EventSource.CLOSED`: el navegador no va a reconectar solo. */
+const CLOSED = 2;
+
+/** Lo que el store usa de `document`, que fuera del navegador no existe. */
+interface DocumentLike {
+  readonly visibilityState: string;
+  addEventListener(type: 'visibilitychange', listener: () => void): void;
+  removeEventListener(type: 'visibilitychange', listener: () => void): void;
+}
+const page = (): DocumentLike | undefined => (globalThis as { document?: DocumentLike }).document;
 
 export interface InboxStore {
   subscribe(listener: () => void): () => void;
@@ -63,10 +98,17 @@ export function createInboxStore(client: InboxClient, options: InboxStoreOptions
   const pageSize = options.pageSize ?? 20;
   const pollMs = options.pollMs ?? 30_000;
   const cap = options.cap ?? 99;
+  const maxPollMs = options.maxPollMs ?? pollMs * 8;
+  const openEvents =
+    options.eventSource ??
+    (typeof EventSource === 'undefined' ? null : (url: string): EventSourceLike => new EventSource(url));
 
   let snapshot = INITIAL;
   let cursor: string | null = null;
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let delay = pollMs;
+  let events: EventSourceLike | null = null;
+  let running = false;
   /** Sube con cada acción: una lectura que salió antes no pisa lo que la persona hizo después. */
   let epoch = 0;
   let inFlight: Promise<void> | null = null;
@@ -100,27 +142,92 @@ export function createInboxStore(client: InboxClient, options: InboxStoreOptions
     return inFlight;
   }
 
-  async function poll(): Promise<void> {
-    if (inFlight) return;
+  /** Si el contador cambió, vuelve a pedir la página. */
+  async function sync(unread: UnreadCountResponse): Promise<void> {
+    const { count, capped } = snapshot.unread;
+    if (snapshot.status !== 'ready' || unread.count !== count || unread.capped !== capped) await refresh();
+  }
+
+  /** Pregunta el contador. `false` si falló. */
+  async function poll(): Promise<boolean> {
+    if (inFlight) return true;
     const started = epoch;
     try {
       const unread = await client.unreadCount({ scope, cap });
-      if (started !== epoch) return;
-      const { count, capped } = snapshot.unread;
-      if (snapshot.status !== 'ready' || unread.count !== count || unread.capped !== capped) await refresh();
+      if (started !== epoch) return true;
+      await sync(unread);
+      return true;
     } catch (error) {
       set({ error: asError(error) });
+      return false;
     }
   }
 
+  const hidden = (): boolean => page()?.visibilityState === 'hidden';
+
+  function schedule(ms: number): void {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => void tick(), ms);
+  }
+
+  /** Una vuelta del polling. Con la pestaña oculta no pregunta; si falla, espera más. */
+  async function tick(): Promise<void> {
+    timer = null;
+    if (!running || events !== null) return;
+    if (hidden()) return schedule(pollMs);
+    if (await poll()) {
+      delay = pollMs;
+    } else {
+      // El doble, con algo de azar para que muchas pestañas no vuelvan a la vez.
+      delay = Math.min(delay * 2, maxPollMs);
+    }
+    if (running && events === null) schedule(delay === pollMs ? delay : delay * (0.5 + Math.random() / 2));
+  }
+
+  const onVisible = (): void => {
+    if (!hidden() && running && events === null) void tick();
+  };
+
+  function startPolling(): void {
+    if (pollMs <= 0 || timer !== null) return;
+    delay = pollMs;
+    schedule(pollMs);
+  }
+
+  function startLive(): void {
+    const opened = openEvents!(client.eventsUrl({ scope, cap }));
+    events = opened;
+    opened.addEventListener('unread', (event) => {
+      if (events !== opened) return;
+      try {
+        void sync(JSON.parse(event.data) as UnreadCountResponse);
+      } catch (error) {
+        set({ error: asError(error) });
+      }
+    });
+    opened.addEventListener('error', () => {
+      // Mientras reconecta, el navegador se encarga. Cerrado, se vuelve a preguntar.
+      if (events !== opened || opened.readyState !== CLOSED) return;
+      events = null;
+      startPolling();
+    });
+  }
+
   function start(): void {
-    if (timer !== null || pollMs <= 0) return;
-    timer = setInterval(() => void poll(), pollMs);
+    if (running) return;
+    running = true;
+    page()?.addEventListener('visibilitychange', onVisible);
+    if (options.live && openEvents !== null) startLive();
+    else startPolling();
   }
 
   function stop(): void {
-    if (timer !== null) clearInterval(timer);
+    running = false;
+    if (timer !== null) clearTimeout(timer);
     timer = null;
+    events?.close();
+    events = null;
+    page()?.removeEventListener('visibilitychange', onVisible);
   }
 
   async function optimistic(change: () => Partial<InboxSnapshot>, send: () => Promise<unknown>): Promise<void> {

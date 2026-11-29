@@ -15,7 +15,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "a",
    "at_ms": 1000,
@@ -32,7 +33,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -49,7 +52,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "B",
    "at_ms": 1000,
@@ -66,7 +70,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -83,7 +89,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "c",
    "at_ms": 1000,
@@ -100,7 +107,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -117,7 +126,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "～",
    "at_ms": 1000,
@@ -134,7 +144,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -151,7 +163,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "😀",
    "at_ms": 1000,
@@ -168,7 +181,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -185,7 +200,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "10",
    "at_ms": 1000,
@@ -202,7 +218,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -219,7 +237,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "9",
    "at_ms": 1000,
@@ -236,7 +255,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -253,7 +274,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "z",
    "at_ms": 2000,
@@ -270,7 +292,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 2000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -295,7 +319,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 2000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -309,7 +335,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -323,7 +351,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -337,7 +367,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -351,7 +383,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -365,7 +399,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -379,7 +415,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -393,7 +431,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      }
     ],
@@ -420,7 +460,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 2000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -434,7 +476,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -448,7 +492,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      }
     ],
@@ -482,7 +528,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -496,7 +544,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -510,7 +560,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      }
     ],
@@ -544,7 +596,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -558,7 +612,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      }
     ],
@@ -577,7 +633,8 @@
     "action_url": null,
     "payload": {},
     "scope": null,
-    "dedupe_key": null
+    "dedupe_key": null,
+    "locale": null
    },
    "id": "b",
    "at_ms": 1000,
@@ -594,7 +651,9 @@
      "payload": {},
      "scope": null,
      "dedupe_key": null,
+     "locale": null,
      "created_at_ms": 1000,
+     "expires_at_ms": null,
      "read_at_ms": null
     }
    }
@@ -619,7 +678,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 2000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -633,7 +694,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -647,7 +710,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -661,7 +726,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -675,7 +742,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -689,7 +758,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -703,7 +774,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -717,7 +790,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      },
      {
@@ -731,7 +806,9 @@
       "payload": {},
       "scope": null,
       "dedupe_key": null,
+      "locale": null,
       "created_at_ms": 1000,
+      "expires_at_ms": null,
       "read_at_ms": null
      }
     ],

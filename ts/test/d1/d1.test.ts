@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  D1DeliveryLog,
   D1PreferenceStore,
   D1QuietHoursStore,
   D1Store,
@@ -20,6 +21,7 @@ import {
   recipientFromVectorRequest,
   runHttpVector,
   runPreferenceVector,
+  runDeliveryLogVector,
   runQuietHoursVector,
   runStoreVector,
   StoreError,
@@ -49,6 +51,12 @@ const store = async (): Promise<D1Store> => {
 };
 const preferences = async (): Promise<D1PreferenceStore> => {
   const made = new D1PreferenceStore(db, { table: table() });
+  await made.createSchema();
+  return made;
+};
+
+const deliveryLog = async (): Promise<D1DeliveryLog> => {
+  const made = new D1DeliveryLog(db, { table: table() });
   await made.createSchema();
   return made;
 };
@@ -153,6 +161,27 @@ describe('D1Store', () => {
     await made.createSchema();
     expect(await made.countUnread('ana')).toBe(1);
   });
+
+  it('a una tabla de una versión anterior le agrega el vencimiento', async () => {
+    const name = table();
+    // La tabla como la creaba la versión anterior, con un aviso guardado.
+    await db
+      .prepare(
+        `CREATE TABLE ${name} (id TEXT PRIMARY KEY, recipient_id TEXT NOT NULL, type TEXT NOT NULL,
+category TEXT NOT NULL, title TEXT NOT NULL, body TEXT, action_url TEXT, payload TEXT NOT NULL,
+scope TEXT, dedupe_key TEXT, created_at_ms INTEGER NOT NULL, read_at_ms INTEGER)`,
+      )
+      .run();
+    await db
+      .prepare(`INSERT INTO ${name} VALUES ('viejo', 'ana', 'nota', 'activity', 'Aviso', NULL, NULL, '{}', NULL, NULL, 1000, NULL)`)
+      .run();
+    const made = new D1Store(db, { table: name });
+    await made.createSchema();
+    await made.createSchema();
+    await made.add(draft(), { id: 'nuevo', createdAt: T0, expiresAt: new Date(T0.getTime() + 10_000) });
+    const page = await made.listFeed({ recipientId: 'ana', limit: 10, now: new Date(T0.getTime() + 10_000) });
+    expect(page.items.map((item) => [item.id, item.expiresAt])).toEqual([['viejo', null]]);
+  });
 });
 
 describe('D1PreferenceStore', () => {
@@ -218,6 +247,14 @@ it('el recorrido completo sobre D1', async () => {
 
   expect(sent).toEqual(['ana@example.com: Beto comentó', 'ana@example.com: Nuevo inicio de sesión desde Firefox']);
   expect(await notifications.countUnread('ana')).toBe(3);
+});
+
+describe('D1DeliveryLog', () => {
+  for (const file of files('registro')) {
+    it(`registro/${file.replace('.json', '')}`, async () => {
+      await runDeliveryLogVector(load('registro', file), deliveryLog);
+    });
+  }
 });
 
 describe('D1QuietHoursStore', () => {
@@ -295,7 +332,7 @@ it('no molestar sobre D1: lo no urgente se silencia', async () => {
 
 describe('la bandeja por HTTP sobre D1', () => {
   it.each(files('http'))('%s', async (file) => {
-    await runHttpVector(load('http', file), async ({ policy, available, now }) => {
+    await runHttpVector(load('http', file), async ({ policy, available, now, signal, retryMs }) => {
       const notifications = await store();
       const handle = createInboxHandler({
         store: notifications,
@@ -306,6 +343,7 @@ describe('la bandeja por HTTP sobre D1', () => {
         quietHours: await quietHours(),
         available: () => available,
         now,
+        ...(signal ? { signal, retryMs } : {}),
       });
       return { store: notifications, handle };
     });
